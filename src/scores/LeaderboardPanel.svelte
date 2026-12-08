@@ -52,6 +52,7 @@
   import FixedWidthText from '../shell/FixedWidthText.svelte'
   import { NEVER_FIXED_WIDTH_X_SUFFIX } from '../shell/fixedWidth.ts'
   import OsuAvatar from '../shell/OsuAvatar.svelte'
+  import SkinRankBadge from './SkinRankBadge.svelte'
   import { isOnlineRecord, type LeaderboardRecord, type OnlineBoardView } from '../online/onlineLeaderboard.ts'
 
   interface Props {
@@ -386,7 +387,10 @@
   <div class="lb-right">
     <div class="lb-right-glow"></div>
     <div class="lb-grade">
-      <span class="lb-upright lb-grade-letter" data-testid="score-rank" data-rank={scoreRankName(adjustRankForSilverMods(record.rank, hasSilverRankMod(record.mods)))}>{rankDisplay.text}</span>
+      <!-- #198：「对齐 stable」的导入皮肤带 `ranking-{评级}-small` 时换成它（`SkinRankBadge`），没有就是本仓的评级字母。 -->
+      <SkinRankBadge rank={adjustRankForSilverMods(record.rank, hasSilverRankMod(record.mods))} class="lb-grade-skin"
+        ><span class="lb-upright lb-grade-letter" data-testid="score-rank" data-rank={scoreRankName(adjustRankForSilverMods(record.rank, hasSilverRankMod(record.mods)))}>{rankDisplay.text}</span></SkinRankBadge
+      >
     </div>
     <div class="lb-score-box">
       <div class="lb-score-flow">
@@ -914,6 +918,15 @@
     display: grid;
     place-items: center;
     background: var(--lb-rank);
+  }
+
+  /* #198：皮肤的小评级图：在评级列里等比放进 70% 高（本仓选的值）。 */
+  .lb-grade :global(.lb-grade-skin) {
+    width: 80%;
+    height: 70%;
+    /* 同 `.lb-upright`：抵掉卡片的斜切，图是直立的（子组件里的元素拿不到本文件的作用域类，所以在这里写全）。 */
+    transform: matrix(1, 0, var(--lb-shear), 1, 0, 0);
+    transform-origin: 50% 50%;
   }
 
   /* 评级字母：Numeric 14、字距 -2（`:393-401`）。 */

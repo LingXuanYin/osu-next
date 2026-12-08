@@ -17,6 +17,16 @@ import { currentBootBuildKey, startBootPrecompileInPage } from './boot/bootPreco
 import { CHANNEL_CAPS } from './channel/platform.ts'
 import { seedBundledBeatmaps } from './channel/bundledBeatmap.ts'
 import { isDiscordActivity, startDiscordActivity } from './channel/discord.ts'
+import { deviceProfile } from './platform/deviceProfile.ts'
+import { registerServiceWorker, type ServiceWorkerEnv } from './platform/serviceWorker.ts'
+import { handOffOAuthCallback } from './online/oauthPopup.ts'
+
+// #199：osu! 授权在弹窗里进行时，回调页（地址栏带着授权结果）一加载就把结果交回主窗口，主窗口收下后这个弹窗自己关掉、不挂应用。
+// 没人收下（这是一次整页回来的登录，或主窗口不在）就照常挂载，由 `appAccount.ts` 的 `startOsuAccount` 按整页流程处理。协议见 `online/oauthPopup.ts`。
+const oauthHandedOff = handOffOAuthCallback(location.hash)
+void oauthHandedOff.then((handedOff) => {
+  if (handedOff) window.close()
+})
 
 // 46b：每帧最先跑的布局读取段，要排在任何逐帧循环之前，所以在挂载之前起（见 `shell/frameReads.ts`）。
 frameReads.start()
@@ -24,6 +34,24 @@ frameReads.start()
 // 两个全局缩放单位（46c）：`--s1`（外层）与 `--u`（屏幕层）写在 `:root` 上，挂载之前写好，之后随 resize 重写。
 // 公式只在 `screenUnits.ts` 一份；`app.css` 里的工具栏高、设置抽屉宽等令牌是 `calc(var(--s1) * N)`，第一帧就要有值。
 installScreenUnitWriter(window, document.documentElement.style)
+
+// #159：设备档案写到根元素上（`data-input` = touch / desktop，`data-orientation` = portrait / landscape），样式按设备区分时读它们（`app.css` 的 `--safe-*` 一节）。
+// 挂载之前写好，第一帧就对；之后随旋转、换指针设备更新。整页只订阅这一次，不退订。
+deviceProfile.subscribe((profile) => {
+  document.documentElement.dataset.input = profile.input
+  document.documentElement.dataset.orientation = profile.orientation
+})
+
+// #159：PWA 的 service worker（`public/sw.js`）。只在生产构建、没有测试钩子时注册（条件与理由见 `platform/serviceWorker.ts`）；
+// 等页面 `load` 之后再注册，不和启动抢网络与主线程。地址照 Vite 的 base（根域 `/`，GitHub Pages `/suwebo/`）。
+{
+  const container = 'serviceWorker' in navigator ? navigator.serviceWorker : undefined
+  // 渠道构建按能力表（`CHANNEL_CAPS.serviceWorker`）不注册。Discord Activity 里也不注册：页面经 Discord 的代理与 URL 映射加载，缓存层夹在中间只会让映射后的请求更难排查。
+  const swEnv: ServiceWorkerEnv = { production: import.meta.env.PROD, testHooks: __OW_TEST_HOOKS__, hasServiceWorker: container !== undefined && !isDiscordActivity() && CHANNEL_CAPS.serviceWorker }
+  const register = (): void => void registerServiceWorker(swEnv, import.meta.env.BASE_URL, container)
+  if (document.readyState === 'complete') register()
+  else window.addEventListener('load', register, { once: true })
+}
 
 // 存储失败的出口（10b 号票裁定 1）：存储层只调 sink，这里接到通知队列。必须排在第一次 IDB 调用之前——
 // 下面 bindPersistence 的读就是启动期的第一次，启动期失败（隐私模式、indexedDB 不存在）也要出卡片。
@@ -49,7 +77,13 @@ const settingsLoaded = bindPersistence(createIdbStore<unknown>('settings', 'kv')
 // 首访的等待由 265 的加载圈承接。构建标识在模块执行之初读：之后应用和懒加载会往文档里插元素。
 const bootBuildKeyNow = currentBootBuildKey()
 const bootRecordStore = createIdbStore<string>(BOOT_PRECOMPILE_RECORD.db, BOOT_PRECOMPILE_RECORD.store)
-const bootPrecompile = bootPrecompileNeeded(bootRecordStore, bootBuildKeyNow).then((needed) =>
+// Discord Activity 的 iframe CSP 不放行 eval：Pixi 8 默认用 `new Function` 生成 uniform 同步代码，第一次建渲染器、编着色器就抛 EvalError，整屏空白。
+// 只在本应用的 discordsays.com 主机上，赶在任何渲染器与预编之前载入官方的 `pixi.js/unsafe-eval`（换成不靠 eval 的实现）；
+// 其余主机不加载，它是单独的分块，不进主包。载入失败照样往下走（只多一条错误日志）。
+const pixiCspReady: Promise<unknown> = isDiscordActivity()
+  ? import('pixi.js/unsafe-eval').catch((err: unknown) => console.error('[discord] pixi.js/unsafe-eval failed to load:', err))
+  : Promise.resolve()
+const bootPrecompile = pixiCspReady.then(() => bootPrecompileNeeded(bootRecordStore, bootBuildKeyNow)).then((needed) =>
   needed
     ? whenBootSpinnerPainted().then(() =>
         startBootPrecompileInPage(() => {
@@ -95,6 +129,8 @@ const discordReady = isDiscordActivity()
 
 void Promise.all([settingsLoaded, rendererReady, bundledReady, discordReady])
   .finally(async () => {
+    // #199：交给了主窗口的回调页不挂应用（它正在关闭）。
+    if (await oauthHandedOff) return
     // #76：语言已是韩文时先等谚文字面（字体是 `font-display: block`，不等的话第一屏文字空白）；有上限，不会卡死启动。
     await preloadCurrentLanguageFonts()
     // 33：`<html lang>` 跟着界面语言。要排在灌入之后（读到的是已存的语言）、挂载之前（第一帧就是对的），之后随语言设置变更自己更新。

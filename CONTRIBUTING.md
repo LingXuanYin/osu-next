@@ -1,12 +1,12 @@
-# Contributing to su!webo
+# Contributing to osu!next
 
-Thank you for your interest in contributing to **su!webo**! This guide covers project principles, legal boundaries, local setup, testing, and pull request expectations.
+Thank you for your interest in contributing to **osu!next**! This guide covers project principles, legal boundaries, local setup, testing, and pull request expectations.
 
 ---
 
 ## Project Philosophy
 
-**su!webo** is an unofficial, static-only browser port of [osu!lazer](https://github.com/ppy/osu) (`ppy/osu`, MIT). Every contribution should align with three core pillars:
+**osu!next** is an unofficial, static-only browser port of [osu!lazer](https://github.com/ppy/osu) (`ppy/osu`, MIT). Every contribution should align with three core pillars:
 
 1. **Static-only architecture** — The production output of `vite build` must remain a purely static site. No backend, no user accounts, no multiplayer servers, and no uploads of user data. The only network access beyond the site itself is the beatmap listing and roam mode, which the player opens and which talk to third-party beatmap mirrors straight from the browser (`src/mirror/`, `src/roam/`); the mirrors and the official cover and preview hosts see the player's IP address and the default `Referer` naming this site. Gameplay itself sends no requests, with one exception: roam prefetches. On the roam stage the first few recommended maps are downloaded in the background (the on-air map at once, the 2nd after the 1st is ready or 3 s, the 3rd after 10 s or when a roam play starts; at most 3 and never past the roam cache limit), and they keep downloading during a roam play (imports still wait until the results screen). While the on-air map is still downloading, the roam radio plays the official preview from `b.ppy.sh`. Leaving roam cancels in-flight roam downloads and searches, so non-roam play sends no requests. Any other new network request needs an issue first.
 2. **Three-layer parity with `ppy/osu`**
@@ -21,7 +21,7 @@ Thank you for your interest in contributing to **su!webo**! This guide covers pr
 
 Please read these rules carefully before opening a PR — violations cannot be merged:
 
-- **Custom License & No Copyleft Dependencies:** This repository is governed by the custom [su!webo Source License](LICENSE) (non-commercial, requiring first-glance verbatim attribution and links, prohibiting rebranding/renaming, and allowing third-party app-store/mini-game publishing only if all revenue is publicly disclosed and the net amount after taxes and platform fees goes entirely to supporting ppy). **Do not add copyleft dependencies** (`GPL`, `LGPL`, `AGPL`, `SSPL`, etc.). Check every new package's license and add bundled runtime packages/assets to [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
+- **Custom License & No Copyleft Dependencies:** This repository is governed by the custom [osu!next Source License](LICENSE) (non-commercial, requiring first-glance verbatim attribution and links, prohibiting rebranding/renaming, and allowing third-party app-store/mini-game publishing only if all revenue is publicly disclosed and the net amount after taxes and platform fees goes entirely to supporting ppy). **Do not add copyleft dependencies** (`GPL`, `LGPL`, `AGPL`, `SSPL`, etc.). Check every new package's license and add bundled runtime packages/assets to [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
 - **Never copy `osu-resources`:** Official osu! skin textures, hit sounds, and proprietary fonts in `osu-resources` are **not** MIT-licensed and must never be used.
   - Numeric constants, formulas, easing durations, and layout code in `osu.Game/*.cs` (MIT) may be ported with attribution.
   - Binary assets are prohibited under `src/skin/` (enforced automatically by `src/skin/noBinaryAssets.test.mts`). Built-in skin textures are runtime-generated pure-ASCII SVG data URIs, and built-in hit sounds are synthesized PCM WAV.

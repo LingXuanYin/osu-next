@@ -372,6 +372,14 @@ export const MOD_SETTING_RULES: readonly ModRuleEntry[] = [
     acronym: 'RD',
     settings: [{ kind: 'seed', key: 'seed', label: 'Seed', default: null, panelVisible: true, cite: 'OG/ModRandom.cs:19-20' }],
   },
+  // RX：只有 osu 的 OsuModRelax 有设置（#158，tag 2026.1204.0-tachyon，ppy/osu #34350）；taiko、catch 的 RX 没有 SettingSource。
+  {
+    rulesets: ['osu'],
+    acronym: 'RX',
+    settings: [
+      { kind: 'bool', key: 'perfect_timing', label: 'Perfect timing', default: false, panelVisible: true, cite: 'OSU/OsuModRelax.cs:25-26 (2026.1204.0-tachyon)' },
+    ],
+  },
   // MR：只有 osu 有设置（Reflection，默认取枚举的 0 值，即水平）；catch、mania 的 MR 没有设置项，taiko 没有 MR。
   {
     rulesets: ['osu'],

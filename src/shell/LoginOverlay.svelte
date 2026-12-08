@@ -25,6 +25,10 @@
   import { followToolbarTop } from './toolbarFollow.ts'
   import { linearEase, outQuint } from '../design/officialEasing.ts'
   import OsuAvatar from './OsuAvatar.svelte'
+  // #192：触屏上没有 Esc：浮层顶上加一条带 44 px × 的顶栏（`OverlayHeader`）；点浮层外面收起由 `Toolbar.svelte` 的外部点击处理。
+  // 手机上浮层宽度不超过视口（左右各留 8 px 与安全区），顶边让开更高的触屏工具栏。
+  import { phoneLayout, touchTargets } from './phoneLayout.ts'
+  import OverlayHeader from './mobile/OverlayHeader.svelte'
 
   const POP_PAN = SFX_STEREO_STRENGTH * 0.75
   const TRANSITION_MS = 400
@@ -92,7 +96,7 @@
   $effect(() => {
     const root = element
     if (!root) return
-    return followToolbarTop(root, null)
+    return followToolbarTop(root, $phoneLayout !== null && $touchTargets ? 'calc(var(--safe-top) + max(0px, 44px - var(--toolbar-height)))' : null)
   })
 
   // 内容换状态时高度自适应 400 ms OutQuint（官方 `AutoSizeDuration`）：量内容的高度写到外框上。
@@ -139,7 +143,11 @@
     role="dialog"
     aria-label={t(AccountStrings.heading)}
     style="opacity: 0"
+    data-phone-layout={$phoneLayout ?? undefined}
   >
+    {#if $touchTargets}
+      <OverlayHeader title={t(AccountStrings.heading)} onclose={onClose} safeTop={false} testid="login" />
+    {/if}
     <div class="lo-body" bind:this={bodyEl}>
       <div class="lo-content" bind:this={contentEl}>
         {#if phase === 'signedIn'}
@@ -192,6 +200,11 @@
     font-size: calc(var(--s1) * 16);
     /* 官方 `EdgeEffect` 黑色阴影半径 10（`LoginOverlay.cs:32-38`）。 */
     box-shadow: 0 0 calc(var(--s1) * 10) hsl(0 0% 0% / 0.6);
+  }
+
+  .login-overlay[data-phone-layout] {
+    right: calc(var(--safe-right) + 8px);
+    max-width: calc(100vw - var(--safe-left) - var(--safe-right) - 16px);
   }
 
   .lo-body {

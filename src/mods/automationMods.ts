@@ -100,6 +100,8 @@ export function automationExclusionGroupsForRuleset(mode: RulesetId): readonly (
   if (mode === 'osu') groups.push(['AT', 'AP'], ['AT', 'SO'], ['AT', 'AL'], ['AT', 'SG'], ['RX', 'AP'], ['RX', 'AL'], ['RX', 'SG'], ['AP', 'SO'])
   if (mode === 'osu') groups.push(['CN', 'AP'], ['CN', 'SO'], ['CN', 'AL'], ['CN', 'SG'])
   if (mode === 'taiko') groups.push(['AT', 'SG'], ['RX', 'SG'], ['CN', 'SG'])
+  // #158：catch 的 Rotten Fruits 与 AT、CN 互斥（`CatchModRottenFruits.cs:28`；反向 `CatchModAutoplay.cs:15`、`CatchModCinema.cs:16`，tag 2026.1204.0-tachyon）。
+  if (mode === 'catch') groups.push(['AT', 'RF'], ['CN', 'RF'])
   return groups
 }
 

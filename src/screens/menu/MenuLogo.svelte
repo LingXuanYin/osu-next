@@ -54,7 +54,7 @@
     alpha = 1,
     visualiserAlpha,
     disabled = false,
-    ariaLabel = 'su!webo logo',
+    ariaLabel = 'osu!next logo',
     tabbable = true,
     onPress,
     onHoverChange,
@@ -260,7 +260,7 @@
            条根落在 0.47 倍盒边上（`:165` 的 `visualizer.Size`），推测官方是靠贴图那一圈把条根最里面一带盖住（贴图那一圈是否不透明无从核对，没有核实）。本仓没有那张贴图，条根一带的几十根短条
            （官方死区 `LogoVisualisation.cs:211` 只滤掉短于 1 个单位的）裸在球边外，是一圈锯齿状的灰边：这条环就是替它们收边，条的几何与死区一概不动。 -->
       <span class="menu-logo-rim" data-testid="menu-logo-rim" style:inset="{rim.insetPercent}%" style:border-width="{rim.borderWidthPx}px"></span>
-      <span class="menu-logo-face" style:font-size="{diameter * 0.112}px">su!webo</span>
+      <span class="menu-logo-face" style:font-size="{diameter * 0.112}px">osu!next</span>
       <span class="menu-logo-impact" bind:this={impactEl} style:border-width="{10 * localUnit}px"></span>
     </span>
   </button>
@@ -377,7 +377,7 @@
     font-family: var(--font-family-base);
     font-weight: var(--font-weight-extrabold);
     line-height: 1;
-    /* 修复轮 3（leader 裁定 2026-09-23 item 11）：字号按 `diameter` 等比缩放，写在模板的 `style:font-size`。系数随字样变：`osu!` 时 0.128；313 起 `suwebo` 时 0.072（字样宽约占球径 28%）；347 起 `su!webo` 字宽多约 9.5%（实测 124.2 对 113.4 px），系数改 0.0657 让字样宽与改名前相同。 */
+    /* 修复轮 3（leader 裁定 2026-09-23 item 11）：字号按 `diameter` 等比缩放，写在模板的 `style:font-size`。系数随字样变：`osu!` 时 0.128；313 起 `suwebo` 时 0.072（字样宽约占球径 28%）；347 起 `su!webo` 字宽多约 9.5%（实测 124.2 对 113.4 px），系数改 0.0657 让字样宽与改名前相同。 osu!next 改名后字样是 8 个字符、系数仍是模板里的 0.112，字宽约占球径 46%（桌面实测 186.5 对 405.4 px），没有溢出球面，系数不用动。 */
     color: hsl(0 0% 100% / 0.92);
     letter-spacing: -0.035em;
     user-select: none;

@@ -8,7 +8,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { SkinLayoutInfo, SerialisedDrawable } from '../../skin/layout/skinLayoutInfo.ts'
 import type { LegacyFontKind } from '../../skin/legacyFont.ts'
-import { planHudSkin, type HudSkinPlanLayer, type HudSkinPlanSource } from './hudSkinPlan.ts'
+import { defaultKeyCounterKind, planHudSkin, type HudSkinPlanLayer, type HudSkinPlanSource } from './hudSkinPlan.ts'
 
 function drawable(type: string, extra: Partial<SerialisedDrawable> = {}): SerialisedDrawable {
   return { type, position: { x: 0, y: 0 }, rotation: 0, scale: { x: 1, y: 1 }, width: null, height: null, anchor: 9, origin: 9, usesFixedAnchor: false, settings: {}, children: [], ...extra }
@@ -217,15 +217,109 @@ test('歌曲进度：没有布局时跟着整套布局（旧版圆圈 / Argon �
   assert.equal(planHudSkin(source({ layers: [layer(HEALTH, argonEntry)] }), 'osu').songProgress.family, 'builtin', '布局写了 Argon 条：旧版皮肤下也用 Argon 条')
 })
 
-test('误差条：没有布局为 null（用这一套布局的默认）；布局里每个 BarHitErrorMeter 一份，含旋转', () => {
-  assert.equal(planHudSkin(source({ layers: [layer(HEALTH)] }), 'osu').hitErrors, null)
-  const hud = layout({ global: [drawable('BarHitErrorMeter', { rotation: -90, anchor: 20, origin: 10 }), drawable('BarHitErrorMeter', { position: { x: 5, y: 6 } })] })
+// #10 A7、A15：误差条的种类与位置都由计划给出（官方 12df2e4 之后误差条住在各玩法的 HUD 容器里）：
+//   - 内置（Argon；官方 Triangles 同位置）：osu / taiko / mania 两份 `BarHitErrorMeter`，左中线一份、右中线一份并镜像（`ArgonSkin.cs:139-151`、
+//     `TaikoArgonSkinTransformer.cs:57-69`、`ManiaArgonSkinTransformer.cs:62-74`）；catch 两份 `ColourHitErrorMeter`，28 块、间距 1.25、方形，同样左右各一（`CatchArgonSkinTransformer.cs:51-69`）；
+//   - 旧版整套布局：osu / taiko / mania 一份 `LegacyBarHitErrorMeter`，底部居中（`LegacySkin.cs:425-429`、`OsuLegacySkinTransformer.cs:109-113`…）；
+//     catch 一份 `ColourHitErrorMeter`，BottomCentre / CentreLeft、旋转 −90°、缩放 1.7（`CatchLegacySkinTransformer.cs:78-87`）。
+const CATCH_COLOUR = { count: 28, spacing: 1.25, shape: 'square' }
+
+test('误差条（内置）：osu / taiko / mania 左右两份 Bar（右边镜像）；catch 左右两份彩色方块条（28 块、间距 1.25、方形，右边镜像）', () => {
+  for (const mode of ['osu', 'taiko', 'mania'] as const) {
+    const meters = planHudSkin(source({ layers: [] }), mode).hitErrors
+    assert.deepEqual(
+      meters.map((m) => [m.kind, m.placement.anchor, m.placement.origin, m.placement.scale]),
+      [
+        ['bar', { x: 0, y: 0.5 }, { x: 0, y: 0.5 }, { x: 1, y: 1 }],
+        ['bar', { x: 1, y: 0.5 }, { x: 0, y: 0.5 }, { x: -1, y: 1 }],
+      ],
+      mode,
+    )
+  }
+  const catchMeters = planHudSkin(source({ layers: [] }), 'catch').hitErrors
+  assert.deepEqual(
+    catchMeters.map((m) => [m.kind, m.placement.anchor, m.placement.origin, m.placement.scale, m.colour]),
+    [
+      ['colour', { x: 0, y: 0.5 }, { x: 0, y: 0.5 }, { x: 1, y: 1 }, CATCH_COLOUR],
+      ['colour', { x: 1, y: 0.5 }, { x: 0, y: 0.5 }, { x: -1, y: 1 }, CATCH_COLOUR],
+    ],
+  )
+})
+
+test('误差条（旧版整套布局）：osu / taiko / mania 一份旧版横条，底部居中；catch 一份彩色方块条，BottomCentre / CentreLeft、−90°、× 1.7', () => {
+  for (const mode of ['osu', 'taiko', 'mania'] as const) {
+    const meters = planHudSkin(source({ layers: [layer(HEALTH)] }), mode).hitErrors
+    assert.equal(meters.length, 1, mode)
+    assert.equal(meters[0]!.kind, 'legacyBar', mode)
+    assert.deepEqual(meters[0]!.placement, { anchor: { x: 0.5, y: 1 }, origin: { x: 0.5, y: 1 }, position: { x: 0, y: 0 }, scale: { x: 1, y: 1 } }, mode)
+  }
+  const catchMeters = planHudSkin(source({ layers: [layer(HEALTH)] }), 'catch').hitErrors
+  assert.equal(catchMeters.length, 1)
+  assert.equal(catchMeters[0]!.kind, 'colour')
+  assert.deepEqual(catchMeters[0]!.colour, CATCH_COLOUR)
+  assert.deepEqual(catchMeters[0]!.placement, { anchor: { x: 0.5, y: 1 }, origin: { x: 0, y: 0.5 }, position: { x: 0, y: 0 }, scale: { x: 1.7, y: 1.7 }, rotation: -90 })
+})
+
+test('误差条（布局 JSON）：每个误差条条目一份，种类照类型名、位置照条目（含旋转）；彩色方块条的设置读条目的 Settings，缺的取官方缺省（20 块、间距 2、圆形）', () => {
+  const hud = layout({
+    global: [
+      drawable('BarHitErrorMeter', { rotation: -90, anchor: 20, origin: 10 }),
+      drawable('ColourHitErrorMeter', { position: { x: 5, y: 6 }, settings: { judgement_count: 12, judgement_spacing: 3.5, judgement_shape: 1 } }),
+      drawable('ColourHitErrorMeter'),
+      drawable('LegacyBarHitErrorMeter', { anchor: 20, origin: 20 }),
+    ],
+  })
   const plan = planHudSkin(source({ layers: [layer([], hud)] }), 'osu')
-  assert.equal(plan.hitErrors?.length, 2)
-  assert.equal(plan.hitErrors?.[0]?.rotation, -90)
-  assert.deepEqual(plan.hitErrors?.[0]?.anchor, { x: 0.5, y: 1 })
-  assert.equal(plan.hitErrors?.[1]?.rotation, undefined)
-  assert.deepEqual(plan.hitErrors?.[1]?.position, { x: 5, y: 6 })
+  assert.deepEqual(
+    plan.hitErrors.map((m) => m.kind),
+    ['bar', 'colour', 'colour', 'legacyBar'],
+  )
+  assert.equal(plan.hitErrors[0]!.placement.rotation, -90)
+  assert.deepEqual(plan.hitErrors[0]!.placement.anchor, { x: 0.5, y: 1 })
+  assert.deepEqual(plan.hitErrors[1]!.placement.position, { x: 5, y: 6 })
+  assert.deepEqual(plan.hitErrors[1]!.colour, { count: 12, spacing: 3.5, shape: 'square' })
+  assert.deepEqual(plan.hitErrors[2]!.colour, { count: 20, spacing: 2, shape: 'circle' })
+  assert.equal(plan.hitErrors[0]!.colour, undefined)
+  // 官方 `BindableNumber` 的范围：块数 1–50、间距 0–10（`ColourHitErrorMeter.cs:27-39`）
+  const clamped = planHudSkin(source({ layers: [layer([], layout({ global: [drawable('ColourHitErrorMeter', { settings: { judgement_count: 99, judgement_spacing: -1 } })] }))] }), 'catch')
+  assert.deepEqual(clamped.hitErrors[0]!.colour, { count: 50, spacing: 0, shape: 'circle' })
+})
+
+// #158（官方 b1419e36，ppy/osu #38760）：Flow 按键计数器（`FlowKeyCounterDisplay`）与现有按键计数器并存。官方没有把它放进任何默认布局，
+// 玩家在皮肤编辑器里把它加进 HUD，存进皮肤的布局 JSON；本仓没有皮肤编辑器，导入的皮肤布局里写了它就画（与官方存下来的布局同一份数据）。
+test('Flow 按键计数器：默认布局里没有；布局里每个 FlowKeyCounterDisplay 一份，位置照条目，设置读 Settings（缺省：显示键名、500 ms、白）；不占用原有按键计数器的位置', () => {
+  assert.deepEqual(planHudSkin(source({ layers: [] }), 'osu').flowKeyCounters, [])
+  const hud = layout({
+    global: [
+      drawable('ArgonKeyCounterDisplay', { position: { x: -36, y: -66 }, anchor: 36, origin: 36 }),
+      drawable('FlowKeyCounterDisplay', { position: { x: -37, y: -123 }, anchor: 36, origin: 36, settings: { show_trigger_name: false, flow_duration: 1200, accent_colour: '#FF8000' } }),
+      drawable('FlowKeyCounterDisplay'),
+    ],
+  })
+  const plan = planHudSkin(source({ layers: [layer([], hud)] }), 'osu')
+  assert.deepEqual(plan.keyCounter.placement?.position, { x: -36, y: -66 }, '原有按键计数器照它自己的条目')
+  assert.equal(plan.flowKeyCounters.length, 2)
+  assert.deepEqual(plan.flowKeyCounters[0]!.placement.position, { x: -37, y: -123 })
+  assert.deepEqual(plan.flowKeyCounters[0]!.placement.anchor, { x: 1, y: 1 })
+  assert.deepEqual(plan.flowKeyCounters[0]!.settings, { showTriggerName: false, flowDurationMs: 1200, accent: { r: 255, g: 128, b: 0, a: 1 } })
+  assert.deepEqual(plan.flowKeyCounters[1]!.settings, { showTriggerName: true, flowDurationMs: 500, accent: { r: 255, g: 255, b: 255, a: 1 } })
+})
+
+// #158 应用内入口（本仓的偏离：官方经皮肤编辑器加 Flow 计数器，本仓用设置「按键计数器样式」代替）：默认位置上的那一份画哪种。
+// 设置缺省「经典」；选「Flow」时默认 HUD 的按键计数器换成 Flow 版；导入皮肤的布局 JSON 写明了计数器（经典或 Flow 的条目）时以皮肤为准，设置不起作用。
+test('默认位置的按键计数器：没有布局条目时照设置（缺省经典）；布局写了经典或 Flow 计数器时以皮肤为准', () => {
+  const none = planHudSkin(source({ layers: [] }), 'osu')
+  assert.equal(defaultKeyCounterKind(none, 'classic'), 'classic')
+  assert.equal(defaultKeyCounterKind(none, 'flow'), 'flow')
+  const legacyKeys = planHudSkin(source({ layers: [layer(['inputoverlay-key', 'hitcircle'])] }), 'osu')
+  assert.equal(legacyKeys.keyCounter.family, 'legacy')
+  assert.equal(defaultKeyCounterKind(legacyKeys, 'flow'), 'flow', '没有布局 JSON 的旧版皮肤不算写明了计数器类型')
+  const classicHud = layout({ global: [drawable('ArgonKeyCounterDisplay', { position: { x: -36, y: -66 }, anchor: 36, origin: 36 })] })
+  assert.equal(defaultKeyCounterKind(planHudSkin(source({ layers: [layer([], classicHud)] }), 'osu'), 'flow'), 'classic')
+  const flowHud = layout({ global: [drawable('FlowKeyCounterDisplay', { anchor: 36, origin: 36 })] })
+  assert.equal(defaultKeyCounterKind(planHudSkin(source({ layers: [layer([], flowHud)] }), 'osu'), 'flow'), 'classic', 'Flow 由皮肤条目画，默认位置不再多画一份 Flow')
+  const otherHud = layout({ global: [drawable('ArgonScoreCounter', { position: { x: 1, y: 1 } })] })
+  assert.equal(defaultKeyCounterKind(planHudSkin(source({ layers: [layer([], otherHud)] }), 'osu'), 'flow'), 'flow', '布局里没提计数器：照设置')
 })
 
 test('玩法的旧版容器是否被提供（排行榜位置的前提）：combo 字体，或该玩法的标志贴图（taiko 是 taikohitcircle / taiko-bar-left）', () => {

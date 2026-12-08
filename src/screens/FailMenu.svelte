@@ -21,6 +21,7 @@
   import Icon from '../shell/Icon.svelte'
   import { menuButtonsFor, type MenuButtonId } from './gameplayMenu.ts'
   import { saveButtonView, type SaveButtonState } from './saveReplay.ts'
+  import type { StableMenuSkin } from './stablePlay/stableMenu.ts'
 
   interface Props {
     selectedIndex: number | null
@@ -35,8 +36,10 @@
     onSave: () => void
     /** 保存钮得到焦点（Tab）：选中与焦点只有一个值（21b-1 裁定 g），键盘选中的按钮此时让出，`Gameplay.svelte` 清空选中。 */
     onSaveFocus: () => void
+    /** #198「对齐 stable」：皮肤的 `fail-background` 与按钮图，原样交给 `GameplayMenu`。 */
+    stableSkin?: StableMenuSkin
   }
-  let { selectedIndex, retryCount, songProgressPercent, accuracyText, saveState, onSelect, onActivate, onSave, onSaveFocus }: Props = $props()
+  let { selectedIndex, retryCount, songProgressPercent, accuracyText, saveState, onSelect, onActivate, onSave, onSaveFocus, stableSkin }: Props = $props()
 
   const view = $derived(saveButtonView(saveState))
 </script>
@@ -52,6 +55,7 @@
   {accuracyText}
   {onSelect}
   {onActivate}
+  {stableSkin}
 >
   {#snippet footer()}
     <div class="save-bar" data-testid="fail-save-bar">

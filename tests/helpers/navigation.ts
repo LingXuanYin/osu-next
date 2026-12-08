@@ -141,6 +141,11 @@ export async function gotoMainMenuInitial(page: Page): Promise<void> {
   await page.goto('/')
   const menu = page.getByTestId('main-menu')
   await expect(menu).toBeVisible({ timeout: 15_000 }) // Intro 不可跳过（`INTRO_TOTAL_MS = 3000`）
+  // #192 U2：手机竖屏的主菜单没有 Initial 态（四个主入口一直在，一进来就是 TopLevel，`MainMenu.svelte` 的 `portrait`），那里第一次到达就是 TopLevel。
+  if ((await menu.getAttribute('data-phone-layout')) === 'portrait') {
+    await expect(menu).toHaveAttribute('data-stage', 'topLevel')
+    return
+  }
   await expect(menu).toHaveAttribute('data-stage', 'initial')
 }
 
@@ -166,6 +171,11 @@ export async function revealToolbar(page: Page): Promise<void> {
 export async function enterSoloFromMainMenu(page: Page): Promise<void> {
   const menu = page.getByTestId('main-menu')
   await expect(menu).toBeVisible()
+  // #192 U2：手机竖屏的主菜单是纵向的四个主入口，「单人游戏」直接在上面。
+  if ((await menu.getAttribute('data-phone-layout')) === 'portrait') {
+    await page.getByTestId('menu-portrait-solo').click()
+    return
+  }
   if ((await menu.getAttribute('data-stage')) === 'initial') {
     await page.getByTestId('menu-logo').click()
     await expect(menu).toHaveAttribute('data-stage', 'topLevel')
@@ -179,6 +189,11 @@ export async function enterSoloFromMainMenu(page: Page): Promise<void> {
 export async function enterRoamFromMainMenu(page: Page): Promise<void> {
   const menu = page.getByTestId('main-menu')
   await expect(menu).toBeVisible()
+  // #192 U2：手机竖屏直接点纵向主入口里的「漫游」。
+  if ((await menu.getAttribute('data-phone-layout')) === 'portrait') {
+    await page.getByTestId('menu-portrait-roam').click()
+    return
+  }
   if ((await menu.getAttribute('data-stage')) === 'initial') {
     await page.getByTestId('menu-logo').click()
     await expect(menu).toHaveAttribute('data-stage', 'topLevel')

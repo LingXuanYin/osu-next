@@ -1,0 +1,39 @@
+osu file format v14
+
+[General]
+AudioFilename: audio.wav
+AudioLeadIn: 0
+PreviewTime: -1
+Countdown: 0
+SampleSet: Normal
+StackLeniency: 0.7
+Mode: 1
+
+[Metadata]
+Title:Arcade Fixture taiko
+Artist:synthetic
+Creator:synthetic
+Version:taiko
+BeatmapID:0
+BeatmapSetID:-1
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:5
+OverallDifficulty:5
+ApproachRate:5
+SliderMultiplier:1.4
+SliderTickRate:1
+
+[Events]
+
+[TimingPoints]
+0,500,4,1,0,100,1,0
+
+[HitObjects]
+256,192,1000,5,0
+256,192,1250,1,2
+256,192,1500,1,8
+256,192,1750,1,4
+256,192,2000,2,0,L|396:192,1,140
+256,192,3000,12,0,3500

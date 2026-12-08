@@ -21,8 +21,8 @@ export default {
   'storage.skin.load_failed': '皮肤加载失败（{name}）：{reason}',
   'storage.skin.imported_one': '已导入皮肤「{name}」',
   'storage.skin.imported_many': '已导入 {count} 个皮肤',
-  'storage.skin.click_to_use': '，点击使用',
   'storage.skin.click_to_use_named': '，点击使用「{name}」',
+  'storage.skin.now_using': '，已切换为当前皮肤',
 
   'storage.reimport.duplicate': '{filename}：内容与库里已有的谱面完全相同，已跳过，成绩不受影响。',
 

@@ -1,12 +1,12 @@
 name: Feature Request
-description: Suggest an osu!lazer feature or enhancement within su!webo's static front-end scope.
+description: Suggest an osu!lazer feature or enhancement within osu!next's static front-end scope.
 title: "[Feature]: "
 labels: ["enhancement", "needs-triage"]
 body:
   - type: markdown
     attributes:
       value: |
-        Please note that **su!webo is intentionally static-only** (no backend, no accounts, no multiplayer, and no copyrighted community beatmap hosting). Requests aligned with osu!lazer single-player client features are welcome!
+        Please note that **osu!next is intentionally static-only** (no backend, no accounts, no multiplayer, and no copyrighted community beatmap hosting). Requests aligned with osu!lazer single-player client features are welcome!
   - type: textarea
     id: problem
     attributes:

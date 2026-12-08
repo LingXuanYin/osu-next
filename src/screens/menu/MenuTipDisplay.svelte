@@ -96,6 +96,32 @@
     width: calc(var(--u) * 620);
     max-width: calc(100% - var(--u) * 64);
   }
+  /* #159：手机视口里提示卡进了 `MainMenu.svelte` 的底部弹性盒（`.mm-bottom`），不再自己绝对定位：竖屏占满宽，横屏在底部条右侧、吃掉归属块剩下的宽。
+   * 退场的整组缩小以下沿中点为支点（盒子贴底）。 */
+  :global(.menu-stage[data-phone-layout]) .mm-tip {
+    position: relative;
+    bottom: auto;
+    left: auto;
+    width: auto;
+    max-width: none;
+    transform: scale(var(--mm-bottom-scale, 1));
+    transform-origin: 50% 100%;
+  }
+  :global(.menu-stage[data-phone-layout='landscape']) .mm-tip {
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: calc(var(--u) * 420);
+  }
+  /* 横屏、非官方域名：底部条整条给归属块与第三方部署提示（并排，见 `MenuUnofficialNotice.svelte`），提示卡挪到底部条之上的右侧
+   * （按钮区在搁板之下、Initial 态 logo 之右的那块空地）。 */
+  :global(.menu-stage[data-phone-layout='landscape'] .mm-bottom:has(.mm-third-party)) .mm-tip {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + var(--u) * 8);
+    /* 260 单位：Initial 态工具栏收起、舞台放大时，卡的左沿仍在 logo 右边之外。 */
+    width: calc(var(--u) * 260);
+    max-width: none;
+  }
   /* 卡片本体：每条提示的进出场（不透明度与缩放）由脚本的 Web Animation 写；缩放支点是上沿中点（官方 `MenuTipDisplay` 的 Origin = TopCentre，`MainMenu.cs:200-204`）。
    * 版式照官方（`MenuTipDisplay.cs:47-70`、`:90-108`）：圆角、字号、行距、外宽照官方；无外阴影（官方没有，本仓原来的阴影去掉）。
    * 描边 1px `--border-strong`：官方没有（`:47-62` 只有 Box），这是有意偏离。默认背景是暗渐变，卡与背景几乎同亮（卡内对卡外约 1.01），无描边则看不出卡的边界；读数见报告 §5.1。

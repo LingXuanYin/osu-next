@@ -466,7 +466,7 @@
     border: 1px solid var(--border-default);
     border-radius: var(--radius-md);
     box-shadow: var(--shadow-lg);
-    padding: calc(var(--s1) * 28) calc(var(--s1) * 24) calc(var(--s1) * 24);
+    padding: calc(var(--s1) * 28) calc(var(--s1) * 24) calc(var(--s1) * 30);
     display: grid;
     gap: calc(var(--s1) * 10);
     text-align: center;
@@ -525,16 +525,20 @@
     line-height: var(--line-height-normal, 1.5);
   }
 
-  /* 按钮区上内边距 30（`PopupDialog.cs:233-241`）。 */
+  /* 按钮区上内边距 30（`PopupDialog.cs:233-241`）。#10 A1（官方 a39553d，ppy/osu PR 38357）：按钮之间 `Spacing = (5)`（`PopupDialog.cs:240`，原来没有），
+   * 整个内容区的上下内边距 `Vertical = 60` 改成 `Top = 60, Bottom = 30`（`:172`）：下边距 30 在上面 `.dialog` 的 padding 里；上边距本仓是 28，不是 60——
+   * 官方的警示环探出框顶（`:175-207`），本仓收进框内，环的外框 100 已经在流里（见 `.ring-box`），所以上边距保持缩小（登记的偏离，见 `PRODUCT.md`）。 */
   .buttons {
     display: grid;
-    gap: var(--space-xs, 0.5rem);
+    gap: calc(var(--s1) * 5);
     padding-top: calc(var(--s1) * 30);
   }
 
   /* 按钮高 50、字号 18（`PopupDialogButton.cs:14-16`），同框体一起进外层单位 s1（第三轮截图在 1920×1080 下看出按钮字比标题小一截：原来是固定 1rem）。
-   * 外观：按钮本体与文字不变换，只斜一层底（`.dbtn-bg`，`--shear-skew`，设计系统「斜切的三种做法」第二种）：平的石墨底（`--surface-4`，悬停 `--surface-5`）、`--radius-xs`、
+   * 外观：按钮本体与文字不变换，只斜一层底（`.dbtn-bg`，`--shear-skew`，设计系统「斜切的三种做法」第二种）：平的石墨底（`--surface-4`，悬停 `--surface-5`）、圆角 5 单位（#10 A1）、
    * 左缘一条 5 单位宽的同斜度色条（`--dbtn-bar`：危险钮取 `--danger`、确认钮取 `--accent`、取消钮取灰），取代官方的整钮着色与竖向渐变（`PopupDialogButton.cs`、`PopupDialogDangerousButton.cs`）。 */
+  /* #10 A1 的两处偏离（`DialogButton.cs:60-75`、`:137-173`，a39553d）：官方按钮悬停时有斜切光晕（宽 ×1.08）和 `TrianglesV2` 三角纹（alpha 0.1、速度 0.7、加色）；
+   * 本站确认框按设计系统是平的石墨层、不画渐变与发光（`docs/design-system.md`），所以这两样不画，其余数值（时长、圆角、阴影、文字缩放、间距）照官方。登记在 `PRODUCT.md`。 */
   .dbtn {
     --dbtn-bar: var(--gray-400);
     position: relative;
@@ -557,14 +561,18 @@
     inset: 0;
     z-index: -1;
     overflow: hidden;
-    border-radius: var(--radius-xs);
+    /* #10 A1（`DialogButton.cs:104-112`，a39553d）：色块圆角 5、阴影黑 0.05 半径 6（原来是 0.2 / 5）。 */
+    border-radius: calc(var(--s1) * 5);
+    box-shadow: 0 0 calc(var(--s1) * 6) rgba(0, 0, 0, 0.05);
     background: var(--surface-4);
     transform: var(--shear-skew);
-    transition: background-color 150ms var(--ease-out-quint);
+    transition: background-color 200ms var(--ease-out-quint);
   }
 
+  /* 悬停时长 400 ms OutQuint（`DialogButton.cs:28`，a39553d 由 300 改 400）；退出是它的一半（`:267-272` 的 `hover_duration / 2`）。 */
   .dbtn:hover .dbtn-bg {
     background: var(--surface-5);
+    transition-duration: 400ms;
   }
 
   .dbtn-bg::after {
@@ -606,5 +614,17 @@
   .dbtn-danger .progress-label,
   .dbtn .dbtn-label {
     position: relative;
+    display: inline-block;
+    transition:
+      transform 200ms var(--ease-out-quint),
+      letter-spacing 200ms var(--ease-out-quint);
+  }
+
+  /* 悬停时文字放大到 1.02、字距 1.4（`DialogButton.cs:255-262`：`spriteText.TransformSpacingTo(hoverSpacing)` 与 a39553d 新增的 `ScaleTo(1.02f)`，400 ms OutQuint；退出各一半）。 */
+  .dbtn:hover .progress-label,
+  .dbtn:hover .dbtn-label {
+    transform: scale(1.02);
+    letter-spacing: calc(var(--s1) * 1.4);
+    transition-duration: 400ms;
   }
 </style>

@@ -198,3 +198,55 @@ test('118 A-05：确认框 PopIn（内容 0.7→1 750 OutElasticHalf + FadeIn 50
   expect(removedAt, `取消后 ${removedAt.toFixed(0)} ms 才撤（DialogOverlay.cs:96 Delay(EXIT_DURATION).Expire()）`).toBeGreaterThanOrEqual(480)
   expect(errors).toEqual([])
 })
+
+// #10 A1：确认框按钮照官方 a39553d（ppy/osu PR 38357）。量的是进了框之后的几何与计算样式，单位 = `--s1`（舞台缩放抵消）。
+//   `PopupDialog.cs:172` 内容区内边距 `Top = 60, Bottom = 30`（本仓上边距是登记过的偏离，只核下边距 30）；`:240` 按钮之间 `Spacing = (5)`；
+//   `DialogButton.cs:28` 悬停 400 ms；`:104-112` 圆角 5、阴影黑 0.05 半径 6；`:255-262` 悬停时文字 ×1.02、字距 1.4。
+test('#10 A1：确认框按钮间距 5、框下内边距 30、色块圆角 5 与阴影 0.05/6、悬停 400 ms OutQuint、悬停文字 ×1.02 字距 1.4', async ({ page }) => {
+  const errors = collectPageErrors(page)
+  await songSelectWithLibrary(page)
+  await clickUnlessSelected(page.getByTestId('beatmap-row').first())
+  const s1 = await s1Of(page)
+  await page.keyboard.press('Shift+Delete')
+  await expect(page.getByTestId('confirm-dialog')).toBeVisible()
+  await page.waitForTimeout(1000) // 进场缩放（750 ms OutElasticHalf）走完
+  const dialog = (await page.getByTestId('confirm-dialog-content').boundingBox())!
+  const confirm = (await page.getByTestId('confirm-dialog-confirm').boundingBox())!
+  const cancel = (await page.getByTestId('confirm-dialog-cancel').boundingBox())!
+  expect(Math.abs(cancel.y - (confirm.y + confirm.height) - 5 * s1), `按钮间距 ${(cancel.y - confirm.y - confirm.height).toFixed(2)} = 5·s1（PopupDialog.cs:240）`).toBeLessThanOrEqual(1)
+  // 框有 1 px 细边：取消钮底到框外沿 = 内边距 30 + 边 1。
+  const bottomGap = dialog.y + dialog.height - (cancel.y + cancel.height)
+  expect(Math.abs(bottomGap - (30 * s1 + 1)), `框下内边距 ${bottomGap.toFixed(2)} = 30·s1 + 1（PopupDialog.cs:172）`).toBeLessThanOrEqual(1)
+
+  const style = (testId: string): Promise<{ radius: number; shadow: string; bgTransition: string; labelTransform: string; labelSpacing: string; labelDuration: string; bgDuration: string }> =>
+    page.getByTestId(testId).evaluate((el) => {
+      const bg = getComputedStyle(el.querySelector('.dbtn-bg')!)
+      const label = getComputedStyle(el.querySelector('.dbtn-label, .progress-label')!)
+      return {
+        radius: parseFloat(bg.borderTopLeftRadius),
+        shadow: bg.boxShadow,
+        bgTransition: bg.transitionProperty,
+        labelTransform: label.transform,
+        labelSpacing: label.letterSpacing,
+        labelDuration: label.transitionDuration,
+        bgDuration: bg.transitionDuration,
+      }
+    })
+  const idle = await style('confirm-dialog-cancel')
+  expect(Math.abs(idle.radius - 5 * s1), `色块圆角 ${idle.radius} = 5·s1（DialogButton.cs:104）`).toBeLessThanOrEqual(0.5)
+  // 阴影 `0 0 6·s1 rgba(0,0,0,.05)`：计算样式里颜色在前。
+  expect(idle.shadow, '阴影黑 0.05（DialogButton.cs:111）').toMatch(/rgba\(0, 0, 0, 0\.05\)/)
+  expect(Math.abs(parseFloat(idle.shadow.replace(/rgba?\([^)]*\)/, '').trim().split(/\s+/)[2]!) - 6 * s1), '阴影半径 6·s1（DialogButton.cs:112）').toBeLessThanOrEqual(0.5)
+  expect(idle.bgDuration, '退出是悬停时长的一半 200 ms（DialogButton.cs:267-272）').toBe('0.2s')
+
+  await page.getByTestId('confirm-dialog-cancel').hover()
+  await page.waitForTimeout(700)
+  const hover = await style('confirm-dialog-cancel')
+  expect(hover.bgDuration, '悬停 400 ms（DialogButton.cs:28）').toBe('0.4s')
+  expect(hover.labelDuration, '悬停时文字过渡 400 ms').toBe('0.4s')
+  const scale = parseFloat(/^matrix\(([-\d.e]+)/.exec(hover.labelTransform)?.[1] ?? 'NaN')
+  expect(Math.abs(scale - 1.02), `悬停文字缩放 ${scale} = 1.02（DialogButton.cs:259）`).toBeLessThanOrEqual(0.002)
+  expect(Math.abs(parseFloat(hover.labelSpacing) - 1.4 * s1), `悬停字距 ${hover.labelSpacing} = 1.4·s1（DialogButton.cs:258）`).toBeLessThanOrEqual(0.1)
+  await page.keyboard.press('Escape')
+  expect(errors).toEqual([])
+})

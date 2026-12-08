@@ -49,6 +49,16 @@
   import type { Replay } from './replay/types.ts'
   // 22i：这一局 mod 的设置值随开局材料一路传给过渡屏、`Gameplay`、结算页的星级键与重试；看回放时取回放携带的。
   import { deserializeSelectedModSettings, type SelectedModSettings } from './mods/modSettings.ts'
+  import { modRulesetOf, isArcadeMode, type PlayModeId } from './modes/playMode.ts'
+  // #160: arcade sessions (Trace, Dash, ...): play mode, score store and replay routing.
+  import type { ArcadeModeId } from './arcade/core/types.ts'
+  import { arcadeFieldOf, scoreStoreFor } from './arcade/scores/arcadeScoreStore.ts'
+  import { arcadeConsumesKey, arcadeGreatWindowMs } from './arcade/shell/gameplayArcade.ts'
+  import { starModsFor } from './arcade/shell/songSelectArcade.ts'
+  // #160 S3: roam starts in the toolbar's arcade mode; arcade runs only move the roam stream on.
+  import { playMode as currentPlayMode } from './arcade/shell/playModeStore.ts'
+  import { syncActiveModsToArcade } from './arcade/core/mods.ts'
+  import { roamResultsHandoff, roamStartPlan } from './arcade/shell/roamArcade.ts'
   import { scoreStore, saveScore } from './scores/scoreStore.ts'
   import { failedScoreInput } from './scores/failedScoreInput.ts'
   import { statsUnavailableMessage, statsUnavailableMessageCountsStored, type ScoreDetail } from './scores/scoreDetail.ts'
@@ -68,6 +78,7 @@
   // 不是某一屏内部的局部组件，draft `12-shell-navigation.md` §2.1 的推论）。上一轮从未真正挂进
   // 这个文件（核实方证伪 #8：leftUnwired 清单第一条），本轮补上。
   import Toolbar from './shell/Toolbar.svelte'
+  import { phoneLayout, touchTargets } from './shell/phoneLayout.ts'
   import { rulesetDisabledFor } from './shell/rulesetSelector.ts'
   import ScreenDim from './shell/ScreenDim.svelte'
   import { anyBlockingOverlay, subscribeBlockingOverlays } from './shell/blockingOverlays.ts'
@@ -119,7 +130,7 @@
   import type { NextRoamView } from './screens/results/nextRoam.ts'
   import { activeModsStore } from './mods/activeMods.ts'
   // 32c 第一阶段：设置抽屉的浮层门、推屏、尺寸与焦点（纯函数在各自模块，见其头注释）。
-  import { drawerMustCloseFor, notificationsProcessingFor, offsetWizardBlockedFor, overlayActivationDisabledFor, setOverlayOpen } from './shell/overlayGate.ts'
+  import { drawerMustCloseFor, jukeboxSideOverlayClosures, type SideOverlayStates, notificationsProcessingFor, offsetWizardBlockedFor, overlayActivationDisabledFor, setOverlayOpen } from './shell/overlayGate.ts'
   import type { GameplayPlayState } from './screens/gameplayPlayState.ts'
   import { settingsPushTarget, stepSettingsPush } from './settings/settingsDrawerMotion.ts'
   import { DRAWER_RASTER_QUIET_MS, cancelDrawerGhost, prewarmDrawerFocus, prewarmDrawerFrame, prewarmDrawerLayout, prewarmDrawerRaster, slideDrawer } from './settings/drawerAnimator.ts'
@@ -130,10 +141,12 @@
   import { createGlobalHandlers } from './shell/globalHandlers.ts'
   import { dispatchGlobalKey, resolveDispatchBindings } from './shell/globalActions.ts'
   import { rulesetConsumesKey } from './shell/gameplayKeyOwnership.ts'
-  import { applyVolumeWheel, hasScrollableAncestor, volumeController } from './shell/volumeShell.ts'
-  import { observeVolumeSettings, type WheelScreen } from './shell/volumeControl.ts'
+  import { altScrollVolumeBlockedAt, applyVolumeWheel, hasScrollableAncestor, volumeController } from './shell/volumeShell.ts'
+  import { isGlobalAltScroll, observeVolumeSettings, type WheelScreen } from './shell/volumeControl.ts'
   import VolumeOverlay from './shell/VolumeOverlay.svelte'
   import OnScreenDisplay from './shell/OnScreenDisplay.svelte'
+  import ModeFitBanner from './platform/ModeFitBanner.svelte'
+  import { screenWakeLock } from './platform/screenControls.ts'
   import MenuCursor from './shell/MenuCursor.svelte'
   import { cursorDisplay } from './shell/menuCursorService.ts'
   import {
@@ -158,7 +171,7 @@
   // 32b 号票：设置变更提示（OSD）——官方 `OnScreenDisplay`/`TrackedSettingToast`，见 `osd.ts` 头注释。
   import { osdChannel, startTrackedSettingToasts } from './settings/osd.ts'
   import { ignoreReportedStorageFailure } from './storage/kvStore.ts'
-  import { AUTOPLAY_ACRONYM, CINEMA_ACRONYM, hasAutoplayMod } from './mods/automationMods.ts'
+  import { hasAutoplayMod } from './mods/automationMods.ts'
   import { t } from './i18n/index.ts'
   import { errorText } from './i18n/localizedError.ts'
   import { AppStrings } from './i18n/strings/app.ts'
@@ -205,6 +218,8 @@
      *  来源有两条：选歌页菜单「观看回放」（`SongSelect` 的 `onWatch` 直接带来）；点卡片进成绩详情页后按「回放」（`handleOpenScore` 把 `record.playedAt` 记进 `lastPlay`，`handleResultsWatchReplay` 再传回来）。
      *  27：也传给 `Gameplay`，回放横幅的日期读它（官方 `ReplayPlayer.cs:117-120` 的 `Score.ScoreInfo.Date`）；没有时 `Gameplay` 取挂载时刻。 */
     playedAt?: number
+    /** #160: the arcade mode this run plays the beatmap in (any source mode); not given = the official ruleset of the beatmap. */
+    arcadeMode?: ArcadeModeId
   }
 
   /** **第三修复轮 gap3**：官方全局唯一的 `Bindable<WorkingBeatmap>`（`Beatmap.Value`）的等价物——
@@ -234,7 +249,8 @@
     | {
         name: 'results'
         state: ModeRulesetScoreState
-        mode: RulesetId
+        /** #160: the play mode (an arcade id for arcade runs; their source mode is in the stored record). */
+        mode: PlayModeId
         circleSize: number
         /** 29 号票顺带补上的既有缺口：`Results` 早就接受这个 prop（银色 SH/XH 评级），此前
          *  一直没人传、恒为默认值 false。HD/FL 两个 mod 本身还没有任何票据实现（选歌页 mod
@@ -286,6 +302,13 @@
   // 参与响应式或持久化到任何存储。
   let introPlayed = false
   let screen = $state<Screen>(introPlayed ? { name: 'menu' } : { name: 'intro' })
+
+  // #159：游玩屏（含过渡屏）在前台时保持亮屏，离开就放掉（`platform/screenControls.ts`；没有 API 或被拒时什么都不做）。
+  $effect(() => {
+    screenWakeLock.setWanted(screen.name === 'play')
+  })
+  // #159 第 2 节：模式与设备不合的提示条在选歌页、漫游台与开局前的过渡屏上看得到（主菜单上从不出现，不碰许可证归属块）。
+  const modeFitBannerActive = $derived(screen.name === 'select' || screen.name === 'roam' || (screen.name === 'play' && screen.phase === 'loader'))
 
   // #73：换屏（去选歌页、进游玩、回首页…）时谱面列表的卡片试听整条停掉，点唱机按先前状态还原（官方 `PreviewTrackManager.StopAnyPlaying` 的收起时机，
   // `OsuFocusedOverlayContainer.cs:163`；换屏本身官方没有对应——浮层挂在屏幕栈之外——这是票面 #73 的要求）。没有试听时是空操作。
@@ -342,8 +365,11 @@
   /** #87：返回会话记完这一局的 Promise（Q12 的后台电台等它，游标前进之后在播的才是下一张）；不记时是 null。
    *  电台自动接过手的一局（`run.everAuto`）不进本趟平均准确率（准确率不是玩家的，Q9）；历史记 `assisted`（带手打段）或 `auto`（D5）。
    *  #120：本趟 N 首与巡航记录只算人亲手打完的局（`tripResultOf`）：结束时自动在手的一局（含 Autoplay 局）历史里标 `endedUnderAuto`，不计数、不列出。 */
-  function roamResults(md5: string, beatmapId: number, mods: readonly string[], accuracy: number, run: RadioRunSummary | undefined): Promise<void> | null {
+  function roamResults(md5: string, beatmapId: number, mods: readonly string[], accuracy: number, run: RadioRunSummary | undefined, arcadeMode: ArcadeModeId | undefined): Promise<void> | null {
     if (!roamSessionAlive() || !roamHookApplies(lastPlay?.kind)) return null
+    // #160 S3：街机局只让卡离开流（Next、在播照常前进）；不写历史结局、不进本趟平均：漫游的画像、历史、巡航记录只读官方局。
+    if (roamResultsHandoff(arcadeMode) === 'advanceOnly')
+      return existingAppRoam()?.session.onResults({ md5, beatmapId, mods: [...mods], untracked: true }).catch((error: unknown) => console.error('[roam] recording the result failed', error)) ?? null
     const endedUnderAuto = lastPlay?.kind !== 'live' || run?.endedUnderAuto === true || run?.kind === 'auto'
     if (playOrigin === 'roam' && lastPlay?.kind === 'live') {
       const tripResult = tripResultOf(run, accuracy)
@@ -403,7 +429,13 @@
     toolbarRef?.closeListing()
     toolbarRef?.closeJukeboxPopover()
     resetRoamTrip()
-    menuLeaving = true
+    // #192：选歌页空库的「去漫游」也走这里。主菜单的退场只在从主菜单出发时才有；选歌页与漫游台同级，离开它照「首页」那样退出栈（当前屏先播完退场再卸载）。
+    if (screen.name === 'menu') menuLeaving = true
+    if (screen.name === 'select') {
+      selectExiting = selectInStack
+      selectInStack = false
+      selectCovered = false
+    }
     screen = { name: 'roam' }
   }
 
@@ -497,13 +529,17 @@
         pushError(t(RoamStrings.playFailed))
         return
       }
-      syncActiveModsToRuleset(entry.mode)
+      // #160 S3：工具栏选的是街机模式时，这一局用它开（mods 转到宿主 osu! 并裁到街机白名单，同选歌页）。
+      const startPlayMode = get(currentPlayMode)
+      if (isArcadeMode(startPlayMode)) syncActiveModsToArcade()
+      else syncActiveModsToRuleset(entry.mode)
       const { acronyms, settings } = get(activeModsStore)
       // #87 D5：漫游的一局「最近游玩」不在开局写，在结算时只给真人打完的一局写（`handleFinish`）：电台自动接过手的、没打完就退出的不算玩过。
       // #87：漫游里选了 AT（没有 CN）：去掉 AT 开实况局，电台自动开着（随时按击打键接手）。CN 照旧是 autoplay 的一局。
-      // 结算页倒数开的下一张（`keepAuto`）同样开着电台自动。
-      roamInitialAuto = (acronyms.includes(AUTOPLAY_ACRONYM) || keepAuto) && !acronyms.includes(CINEMA_ACRONYM)
-      const runMods = roamInitialAuto ? acronyms.filter((m) => m !== AUTOPLAY_ACRONYM) : [...acronyms]
+      // 结算页倒数开的下一张（`keepAuto`）同样开着电台自动。#160 S3：街机局没有电台自动，AT 照旧是 autoplay 的一局（`roamStartPlan`）。
+      const plan = roamStartPlan(startPlayMode, acronyms, keepAuto)
+      roamInitialAuto = plan.initialAuto
+      const runMods = plan.runMods
       // 结算页 Next 开下一局时屏幕还在结算页：先把结算页的音轨交出去（同结算页「重试」走的那一条，`handleResultsRetry`）。
       if (screen.name === 'results') playScreenExitSound({ kind: 'makeCurrent', target: 'player' })
       roamPlayStarting() // #87：结算页上点唱机换过去的在播卡不再在后台跟会话
@@ -520,6 +556,7 @@
         setId: librarySetId,
         difficultyFilename: entry.difficultyFilename,
         archive,
+        arcadeMode: plan.arcadeMode,
       })
     } catch (error) {
       console.error('[roam] starting the beatmap failed', error)
@@ -1021,13 +1058,13 @@
   // 谱面列表开着时也不算：从主菜单开着列表下载，下完在背后切到选歌页，用户还在列表里，不能就此从预览点循环起来。官方没有这个浮层与「背后换屏」，这是本站的偏离
   // （产品裁定，有意偏离官方）；列表关上之后标志转真，之后的轮播选行才回预览点。
   $effect.pre(() => jukebox.setSongSelectActive(screenName === 'select' && !listingOpen))
-  // #87 离开漫游（漫游台，或从漫游台开的局与它的结算页 → 主菜单、选歌页）：点唱机出电台换回库（主菜单让在响的那首放完，选歌页马上换，Q6），
+  // #87 离开漫游（漫游台，或从漫游台开的局与它的结算页 → 主菜单、选歌页）：点唱机出电台换回库（#199：两处都让在响的那首接着放，选了别的谱面才换），
   // 预下载窗口解除武装，漫游来源的在途下载整批取消、漫游的联网闸门关上：之后的非漫游游玩不发漫游的请求。
   // `$effect.pre`：要先于新挂载的选歌页在 `onMount` 里开播之前把库队列放回去（同上一条）。
   let wasInRoam = false
   $effect.pre(() => {
     const inRoam = screenName === 'roam' || ((screenName === 'play' || screenName === 'results') && playOrigin === 'roam')
-    if (wasInRoam && !inRoam) untrack(() => leaveRoam(screenName === 'select' ? 'select' : 'menu'))
+    if (wasInRoam && !inRoam) untrack(() => leaveRoam())
     wasInRoam = inRoam
   })
   /** 118 A-05：屏幕里的确认框开着（`blockingOverlays.ts`），屏幕同样压暗。 */
@@ -1110,6 +1147,20 @@
     if (!notificationsEnabled || settingsOpen || firstRunState.open || offsetWizardOpen) setPanelOpen(false)
   })
 
+  // 点唱机也在官方「侧边浮层互相取消」名单里（`OsuGame.cs:1269`，ppy/osu PR 38604）：设置、通知、首次运行向导、登录任何一个打开就收点唱机，
+  // 点唱机打开就收设置与通知。登录与点唱机的互斥在 `Toolbar.svelte`；这里按「刚打开的是哪个」判（`jukeboxSideOverlayClosures`）。
+  let sideOverlaysPrev: SideOverlayStates = { settings: false, notifications: false, firstRun: false, login: false, jukebox: false }
+  $effect(() => {
+    const next: SideOverlayStates = { settings: settingsOpen, notifications: notificationPanelOpen, firstRun: firstRunState.open, login: loginOpen, jukebox: jukeboxOpen }
+    untrack(() => {
+      const closures = jukeboxSideOverlayClosures(sideOverlaysPrev, next)
+      sideOverlaysPrev = next
+      if (closures.closeJukebox) toolbarRef?.closeJukeboxPopover()
+      if (closures.closeSettings) void closeSettings()
+      if (closures.closeNotifications) setPanelOpen(false)
+    })
+  })
+
   // 34c：导入闸门的状态源（官方 `OsuGame.cs:448-453`：本地游玩状态不是 NotPlaying，三个导入器都暂停，break 也算）。离开游玩屏后 `Gameplay` 卸载、不再回报，
   // 它最后一次交出的值可能还是 `break`（暂停菜单里退出），所以只在游玩屏上取它，其余屏一律「不在游玩」。
   $effect(() => {
@@ -1169,7 +1220,7 @@
 
     // 游玩中不再整体让位（38f 审查裁定 4）：官方 `OsuGame.OnPressed` 不按屏幕挡，游玩中音量键照常。只有游玩键位自己用的键游玩先收
     // （官方游玩的键位容器更深、处理了就不再往上传，见 `gameplayKeyOwnership.ts`）。
-    if (screen.name === 'play' && inGameplay && rulesetConsumesKey(screen.beatmap.general.mode, getSetting(SETTINGS_SCHEMA.rulesetKeyBindingOverrides), pressed, key)) return
+    if (screen.name === 'play' && inGameplay && (screen.arcadeMode !== undefined ? arcadeConsumesKey(screen.arcadeMode, key) : rulesetConsumesKey(screen.beatmap.general.mode, getSetting(SETTINGS_SCHEMA.rulesetKeyBindingOverrides), pressed, key))) return
 
     // 焦点在输入控件里时，只有**这个控件自己处理的键**才不进全局快捷键（43l D181，判断在 `dispatchGlobalKey` 里用 `focusedControlHandlesKey`，
     // 规则与官方出处见 `screens/textBoxKeys.ts`）。
@@ -1195,7 +1246,7 @@
   // 38f：滚轮调音量的全局入口（官方各屏挂的 `GlobalScrollAdjustsVolume`，`volumeControl.ts` 的 `decideWheelVolume` 有各屏的表）。
   // 游玩屏（`playing`）自己收（`Gameplay.svelte` 的 `handleGameplayWheel`，要看暂停与锁定）；工具栏音乐按钮、音量条各自收并 `stopPropagation`。
   // 选歌页的 Alt+滚轮只 `preventDefault` 不 `stopPropagation`（43m-b），所以这里照样收得到。
-  function wheelScreenKind(): WheelScreen | null {
+  function wheelScreenKind(altScroll: boolean): WheelScreen | null {
     switch (screen.name) {
       case 'intro':
       case 'menu':
@@ -1206,12 +1257,17 @@
       case 'roam':
         return 'select'
       case 'play':
-        return screen.phase === 'loader' ? 'loader' : null
+        // 游玩中的纯滚轮归 `Gameplay.svelte` 自己收；全局 Alt+滚轮在游玩屏上也调（官方全局节点不看屏，其上的暂停菜单、设置抽屉等浮层都在 `<main>` 之外）。
+        return screen.phase === 'loader' ? 'loader' : altScroll ? 'playing' : null
     }
   }
 
   function handleGlobalWheel(e: WheelEvent): void {
-    const kind = wheelScreenKind()
+    // 全局 Alt+滚轮（官方 `ScrollAdjustsVolume(requireAltPressed: true)`，PR 38956）：任何屏幕、含浮层；Alt 加 Ctrl / Shift / Meta 不算；
+    // 指针下有 `IBlockGlobalAltScrollVolume` 的实现者（本仓：按键绑定行，`data-block-alt-scroll-volume`）时不调。
+    const altScroll = isGlobalAltScroll(e)
+    if (e.altKey && (!altScroll || altScrollVolumeBlockedAt(e.target))) return
+    const kind = wheelScreenKind(altScroll)
     if (kind === null || e.ctrlKey) return // Ctrl+滚轮是浏览器缩放
     // 设置抽屉开着：官方浮层吃掉非 Alt 的滚轮（`OsuFocusedOverlayContainer.OnScroll`）。
     if (settingsOpen && !e.altKey) return
@@ -1524,12 +1580,12 @@
    *  读失败不影响开局：排行榜只有本局一行。 */
   let playLeaderboardHistory = $state.raw<readonly StoredScoreRecord[]>([])
 
-  async function loadPlayLeaderboardHistory(setId: string, difficultyFilename: string, mods: readonly string[], session: number): Promise<void> {
+  async function loadPlayLeaderboardHistory(setId: string, difficultyFilename: string, mods: readonly string[], session: number, playMode?: PlayModeId): Promise<void> {
     try {
       await awaitPendingScoreSave()
       const history = await loadLeaderboardHistory(
-        { scores: scoreStore, library: setSource.meta },
-        { setId, difficultyFilename, mods },
+        { scores: playMode !== undefined ? scoreStoreFor(playMode) : scoreStore, library: setSource.meta },
+        { setId, difficultyFilename, mods, playMode },
       )
       if (session === playSession) playLeaderboardHistory = history
     } catch (err) {
@@ -1556,6 +1612,8 @@
     kind: 'live' | 'watch' | 'autoplay'
     /** 46h 修复轮 B（裁定 5）：这一局的游玩时间。实况局在 `handleFinish` 进结算页时记下（与落库同一个值）；看回放是那条成绩的 `playedAt`；autoplay 没有。 */
     playedAt: number | undefined
+    /** #160: retry and autoplay restarts play the same arcade mode again (replays carry it in `replay.mode`). */
+    arcadeMode?: ArcadeModeId
   } | null = null
 
   /** 21b-2：换局时旧 `Gameplay` 卸载收尾完成的信号（`Gameplay` 的 `onTeardown`）。只在 `beginPlay(…, true)` 等它的那一段非空。 */
@@ -1573,7 +1631,7 @@
     if (screen.name === 'play' && !replacingPlay) return
     // 203：与谱面、皮肤无关的渲染器重活（catch 的图集烘焙 / 读盘）在点「开始」这一刻就发起，不等过渡屏进场（真实时钟约 0.7–0.9 s）与游玩屏挂载；
     // 游玩屏装配起点（`Gameplay.svelte`）仍会调同一个，拿到的是同一个 Promise。
-    warmModeRenderer(payload.beatmap.general.mode)
+    warmModeRenderer(payload.arcadeMode ?? payload.beatmap.general.mode)
     // 换局：旧 `Gameplay` 要到失败层淡出（200 ms）走完才卸载，它的收尾会清纹理桥、删 `window.__ow*` 钩子。新的一局的 `Gameplay` 必须在它卸载完之后再挂，
     // 否则收尾落到新实例头上（回放的帧循环取不到跟随点纹理而抛错，回放停在开头）。信号要在下面把 `skinReadyForPlay` 置假（旧实例开始卸载）之前建好。
     const oldGone = replacingPlay ? new Promise<void>((resolve) => (oldGameplayGone = resolve)) : null
@@ -1593,6 +1651,7 @@
       replay: payload.replay,
       kind: payload.replay !== undefined ? 'watch' : autoplay ? 'autoplay' : 'live',
       playedAt: payload.playedAt,
+      arcadeMode: payload.arcadeMode,
     }
     enterPlayLease() // 38g：官方 Push `PlayerLoader`（重看是 `ReplayPlayerLoader`，继承它）取租约，见上面「游玩与结算期间的点唱机租约」。
     // draft `12-shell-navigation.md` §2.3「进入游玩时点唱机让位」——16b 裁定 R5：**不在点击时让位**，挪到放行时
@@ -1625,7 +1684,7 @@
     playLoaderStarIdentity = undefined
     loadStoredStarRating(payload.setId, payload.difficultyFilename ?? '', session).catch(ignoreReportedStorageFailure)
     playLeaderboardHistory = []
-    loadPlayLeaderboardHistory(payload.setId, payload.difficultyFilename ?? '', payload.mods, session).catch(ignoreReportedStorageFailure)
+    loadPlayLeaderboardHistory(payload.setId, payload.difficultyFilename ?? '', payload.mods, session, payload.arcadeMode).catch(ignoreReportedStorageFailure)
     screen = {
       name: 'play',
       phase: 'loader',
@@ -1640,6 +1699,7 @@
       difficultyFilename: payload.difficultyFilename,
       autoplay,
       playedAt: payload.playedAt,
+      arcadeMode: payload.arcadeMode,
     }
     // 39c-manage 修复轮 1 item 1：切到游玩屏之前先等启动时那次皮肤恢复完成，见 `awaitSkinRestoreBeforePlay` 头注释。
     // 16b：这段等待现在发生在过渡屏上（用户有反馈），次序约束不变：必须在挂 `Gameplay` 之前。
@@ -1669,6 +1729,7 @@
     setId: string
     difficultyFilename: string
     archive?: BeatmapArchive | null
+    arcadeMode?: ArcadeModeId
   }, restart: 'normal' | 'quick' | null = null): Promise<void> {
     await beginPlay({
       beatmap: payload.beatmap,
@@ -1680,6 +1741,7 @@
       archive: payload.archive ?? null,
       difficultyFilename: payload.difficultyFilename,
       setId: payload.setId,
+      arcadeMode: payload.arcadeMode,
     }, false, restart)
   }
 
@@ -1695,13 +1757,13 @@
     // mods 以回放自带的为准（与看回放同一条约定，`ReplayPlayerLoader.cs:24-31`）；没有回放时取存档记下的。
     const mods = detail.kind === 'resimulated' ? [...detail.replay.mods] : [...record.mods]
     // 22i：设置值同理取回放携带的（格式 1 的回放没有，全取默认）；没有回放时存档不记设置值，取默认。
-    const modSettings: SelectedModSettings = detail.kind === 'resimulated' ? deserializeSelectedModSettings(detail.replay.mode, detail.replay.modSettings) : {}
-    const starRating = await detailStarRatingFor(setId, difficultyFilename, detail.beatmap, record.mode, mods, modSettings)
+    const modSettings: SelectedModSettings = detail.kind === 'resimulated' ? deserializeSelectedModSettings(modRulesetOf(detail.replay.mode), detail.replay.modSettings) : {}
+    const starRating = await detailStarRatingFor(setId, difficultyFilename, detail.beatmap, record.mode, starModsFor(record.arcade ?? record.mode, mods), modSettings)
 
     lastSelection = { setId, difficultyFilename }
     lastPlay =
       detail.kind === 'resimulated'
-        ? { setId, difficultyFilename, beatmapMd5: record.beatmapMd5, archive, mods, modSettings, replay: detail.replay, kind: 'watch', playedAt: record.playedAt }
+        ? { setId, difficultyFilename, beatmapMd5: record.beatmapMd5, archive, mods, modSettings, replay: detail.replay, kind: 'watch', playedAt: record.playedAt, arcadeMode: record.arcade }
         : null
     jukebox.setSelectionLocked(true)
     jukebox.setTrackControlAllowed(true)
@@ -1709,10 +1771,11 @@
     screen = {
       name: 'results',
       state: detail.state,
-      mode: record.mode,
+      mode: record.arcade ?? record.mode,
       // 热力图要的是这一局实际打的 CS（开了 HR 时不同于生谱面），与 `handleFinish` 同一个算法；没有谱面时没有热力图，这个数不会被读。
       circleSize: beatmap ? applyModsToBeatmap(beatmap, mods, modSettings).difficulty.circleSize : 0,
       ...(beatmap ? resultsTimingOf(record.mode, applyModsToBeatmap(beatmap, mods, modSettings), mods, modSettings) : {}),
+      ...(beatmap && record.arcade !== undefined ? { greatWindowMs: arcadeGreatWindowMs(record.arcade, beatmap.difficulty, mods) } : {}),
       hasHiddenOrFlashlight: hasSilverRankMod(mods),
       controlPoints: beatmap?.controlPoints,
       beatmapInfo: beatmap
@@ -1775,13 +1838,15 @@
       audioBytes: payload.audioBytes,
       backgroundBytes: payload.backgroundBytes ?? null,
       mods: payload.replay.mods,
-      modSettings: deserializeSelectedModSettings(payload.replay.mode, payload.replay.modSettings),
+      modSettings: deserializeSelectedModSettings(modRulesetOf(payload.replay.mode), payload.replay.modSettings),
       replay: payload.replay,
       archive: payload.archive ?? null,
       difficultyFilename: payload.difficultyFilename,
       setId: payload.setId,
       playedAt: payload.playedAt,
       beatmapMd5: payload.beatmapMd5,
+      // #160: an arcade replay carries its arcade mode as `mode`.
+      arcadeMode: isArcadeMode(payload.replay.mode) ? payload.replay.mode : undefined,
     }, replacingPlay, restart)
   }
 
@@ -1792,9 +1857,10 @@
    */
   function handleSaveFailedScore(state: ModeRulesetScoreState, replay: Replay): Promise<number> {
     if (screen.name !== 'play' || !screen.beatmapMd5) return Promise.reject(new Error(t(AppStrings.noRunToSave)))
-    const { beatmap, mods, beatmapMd5 } = screen
+    const { beatmap, mods, beatmapMd5, arcadeMode } = screen
     const playedAt = Date.now()
-    const saving = saveScore(scoreStore, failedScoreInput({ beatmapMd5, beatmap, mods, state, replay, playedAt })).then(() => playedAt)
+    const runMode = arcadeMode ?? beatmap.general.mode
+    const saving = saveScore(scoreStoreFor(runMode), { ...failedScoreInput({ beatmapMd5, beatmap, mods, state, replay, playedAt }), ...arcadeFieldOf(runMode) }).then(() => playedAt)
     pendingScoreSave = saving.catch(() => undefined)
     return saving
   }
@@ -1951,8 +2017,10 @@
     // （`ResultsScreen.cs:45`，与 `PlayerLoader` 共用同一份租约，直到 `handleBackToSelect` / `handleToolbarHome` 才还）。
     jukebox.setTrackControlAllowed(true)
     // 落库要用的值必须在下面这行把 `screen` 重新赋值成 `'results'` 之前先摘出来。
-    const { beatmap, mods, beatmapMd5, modSettings, backgroundBytes } = screen
+    const { beatmap, mods, beatmapMd5, modSettings, backgroundBytes, arcadeMode } = screen
     const mode = beatmap.general.mode
+    // #160: the results screen and the score store follow the play mode; `mode` (the source) stays the star-rating and record key.
+    const runMode: PlayModeId = arcadeMode ?? mode
     // 热力图要的是**这一局实际打的** CS：`beatmap` 是生谱面，开了 HR 时两者不同。
     // 与 `Gameplay` 用同一个函数、同一组 mods 算，不另写一份 CS 换算。
     const moddedBeatmap = applyModsToBeatmap(beatmap, mods, modSettings)
@@ -1964,9 +2032,9 @@
     const modList = [...mods]
     const starIdentity = playLoaderStarIdentity
     const cachedStars = starIdentity
-      ? beatmapDifficultyCache.get(starRatingCacheKey(starIdentity.contentHash, starIdentity.difficultyFilename, mode, modList, modSettings))
+      ? beatmapDifficultyCache.get(starRatingCacheKey(starIdentity.contentHash, starIdentity.difficultyFilename, mode, [...starModsFor(runMode, modList)], modSettings))
       : undefined
-    const starRating = cachedStars ?? (modList.length === 0 ? playLoaderInitialStars : null)
+    const starRating = cachedStars ?? (starModsFor(runMode, modList).length === 0 ? playLoaderInitialStars : null)
     // 真人局录下的回放换上去；重看局没有录制（`recorder` 恒为 null），保留那份被重看的回放，结算页的「回放」照常可用（裁定 8）。
     if (lastPlay && recordedReplay !== undefined) lastPlay.replay = recordedReplay
     const replayAvailable = lastPlay !== null && (lastPlay.replay !== undefined || lastPlay.kind === 'autoplay')
@@ -1983,7 +2051,7 @@
     screen = {
       name: 'results',
       state: resultsStateForRun(state, run),
-      mode,
+      mode: runMode,
       circleSize,
       hasHiddenOrFlashlight,
       controlPoints: beatmap.controlPoints,
@@ -1995,6 +2063,7 @@
       background: resultsBackgroundOf(beatmap, backgroundBytes),
       playTimeline: lastPlay !== null && lastPlay.kind !== 'autoplay',
       ...resultsTimingOf(mode, moddedBeatmap, mods, modSettings),
+      ...(arcadeMode !== undefined ? { greatWindowMs: arcadeGreatWindowMs(arcadeMode, beatmap.difficulty, mods) } : {}),
       // 46h 修复轮 B（裁定 5）：实况局用这一局的时刻；看回放用 `lastPlay` 里记的那条成绩的日期；autoplay 不传。这一处决定，别处不再补。
       playedAt: lastPlay === null || lastPlay.kind === 'autoplay' ? undefined : lastPlay.kind === 'live' ? playedAt : lastPlay.playedAt,
       // #135：中段接续的一局另带 `resumed`（结算页「中段接续 · 不计成绩」，与回退标签同一行）。
@@ -2009,7 +2078,7 @@
     // #121：seek 过、回退过的一局同样不进成绩库（`radioRunStorable`）。
     const everAuto = run?.everAuto === true
     const storable = radioRunStorable(run)
-    const roamRecorded = roamResults(beatmapMd5 ?? '', beatmap.metadata.beatmapId, modList, state.accuracy, run)
+    const roamRecorded = roamResults(beatmapMd5 ?? '', beatmap.metadata.beatmapId, modList, state.accuracy, run, arcadeMode)
     // #87 D5：漫游的一局只有真人打完（自动从没接过手）才写「最近游玩」（开局时不写，见 `startRoamPlay`）。
     if (playOrigin === 'roam' && lastPlay?.kind === 'live' && !everAuto && beatmapMd5) markPlayed(lastPlayedStore, beatmapMd5).catch(ignoreReportedStorageFailure)
     // #87 Q12：在隐藏的标签页里打完：结算页的音轨放完之后，电台接着放下一首完整的歌；别的动作等回到前台。
@@ -2036,7 +2105,8 @@
     // 真人录制"的信号——重看/autoplay 时 `Gameplay.svelte` 的 `recorder` 恒为 null，第二个
     // 参数天然是 `undefined`，这条门槛已经自然挡掉"重放同一局又在库里多存一条"的重复记录。
     if (recordedReplay && !state.hasFailed && beatmapMd5 && storable) {
-      pendingScoreSave = saveScore(scoreStore, {
+      pendingScoreSave = saveScore(scoreStoreFor(runMode), {
+        ...arcadeFieldOf(runMode),
         beatmapMd5,
         mode,
         title: beatmap.metadata.title,
@@ -2145,6 +2215,7 @@
         setId: play.setId,
         difficultyFilename: play.difficultyFilename,
         archive: play.archive,
+        arcadeMode: play.arcadeMode,
       }, restart)
     } catch (err) {
       pushError(t(AppStrings.retryFailed, { reason: errorText(err) }))
@@ -2188,6 +2259,7 @@
           difficultyFilename: play.difficultyFilename,
           archive: play.archive,
           autoplay: true,
+          arcadeMode: play.arcadeMode,
         }, false, restart)
       }
     } catch (err) {
@@ -2439,6 +2511,7 @@
           roamSave={playOrigin === 'roam' ? roamSaveView : undefined}
           onRoamSave={handleRoamSave}
           roamRadio={playOrigin === 'roam' && screen.replay === undefined ? { initialAuto: roamInitialAuto, resume: () => roamResumeFacts } : undefined}
+          arcadeMode={screen.arcadeMode}
         />
       {/key}
     {/if}
@@ -2505,7 +2578,7 @@
      与它们同在 `.screen-stage` 的单格网格里叠放：先淡出（盖在过渡屏之上，它在 DOM 里排在游玩包装之后，两者都是定位元素，按树序叠放），之后停在看不出的不透明度上（204：留住光栅分块）、不接指针、焦点挡在外面（177，`SongSelect.svelte` 挂起 / 恢复一节），不接输入。 -->
 {#if selectInStack || selectExiting}
   {#key selectInstance}
-    <SongSelect onStart={(payload) => { playOrigin = 'select'; handleStart(payload).catch(ignoreReportedStorageFailure) }} onWatch={(payload) => { playOrigin = 'select'; handleWatch(payload).catch(ignoreReportedStorageFailure) }} onOpenScore={(payload) => { playOrigin = 'select'; handleOpenScore(payload).catch(ignoreReportedStorageFailure) }} onBack={() => handleToolbarHome().catch(ignoreReportedStorageFailure)} initialSelection={lastSelection} arrival={screen.name === 'select' ? screen.arrival : 'enter'} suspended={screen.name !== 'select'} covered={selectCovered} exiting={!selectInStack} onExited={() => (selectExiting = false)} />
+    <SongSelect onStart={(payload) => { playOrigin = 'select'; handleStart(payload).catch(ignoreReportedStorageFailure) }} onWatch={(payload) => { playOrigin = 'select'; handleWatch(payload).catch(ignoreReportedStorageFailure) }} onOpenScore={(payload) => { playOrigin = 'select'; handleOpenScore(payload).catch(ignoreReportedStorageFailure) }} onBack={() => handleToolbarHome().catch(ignoreReportedStorageFailure)} initialSelection={lastSelection} arrival={screen.name === 'select' ? screen.arrival : 'enter'} suspended={screen.name !== 'select'} covered={selectCovered} exiting={!selectInStack} onExited={() => (selectExiting = false)} onBrowseOnline={CHANNEL_CAPS.beatmapListing ? () => toolbarRef?.openListing() : undefined} onOpenRoam={CHANNEL_CAPS.roam ? openRoam : undefined} />
   {/key}
 {/if}
 <!-- #87 PR-C：漫游台（选歌页的同级屏）。与选歌页一样挂在链外：过渡屏按返回退场时（`retiringLoader`）两者并存。 -->
@@ -2521,6 +2594,8 @@
       onRoam={openRoam}
       onStageChange={handleMenuStageChange}
       onSettings={handleMenuSettings}
+      onBrowse={CHANNEL_CAPS.beatmapListing ? () => toolbarRef?.openListing() : undefined}
+      onPickMode={() => toolbarRef?.openModeMenu()}
       overlayOpen={mainMenuOverlayOpen}
       exiting={screen.name !== 'menu'}
       onExited={() => (menuLeaving = false)}
@@ -2575,6 +2650,7 @@
      z-index：音量浮层 64、提示条 65，在通知托盘（60）之上、FPS 表（70）之下。两者都不接收键盘事件，音量浮层只有三条音量条接收鼠标。 -->
 <VolumeOverlay controller={volumeController} />
 <OnScreenDisplay channel={osdChannel} />
+<ModeFitBanner active={modeFitBannerActive} />
 
 <!-- 118 A-03：`hidden` = 看不见（官方状态机收起，或下面几种外加的情形）；`blocked` = 官方 `OverlayActivation.Disabled` 的等价，热键不处理、点唱机浮层关掉。
      只是看不见（主菜单 Initial、Ctrl+T）时热键照常（官方工具栏隐藏时仍收键，`Toolbar.cs:44-45`）。 -->
@@ -2601,7 +2677,7 @@
        190：收起时不再设 `inert`（抽屉约 1100 个元素，切一次整树样式重算约 9 ms，打开那一帧就付）。收起后（206 起）`content-visibility: hidden`（等 600 ms 滑完）已经把它摘出焦点、命中与读屏；
        滑出的那 600 ms 里它还看得见，由 `aria-hidden`（读屏）、焦点守卫（script 里的 effect）、`.drawer-shield`（指针，收起态才显示）补上。
        基础样式（收起态）与 `data-shown="true"` 的终态见下面 `.settings-overlay` 的注释。 -->
-  <div class="settings-overlay" bind:this={settingsDrawerEl} aria-hidden={settingsShown ? undefined : 'true'}>
+  <div class="settings-overlay" bind:this={settingsDrawerEl} aria-hidden={settingsShown ? undefined : 'true'} data-phone-touch={$phoneLayout !== null && $touchTargets ? '' : undefined}>
     <SettingsScreen open={settingsShown} onIdleMounted={warmDrawerLayout} onClose={() => void closeSettings()} onOpenOffsetWizard={openOffsetWizard} offsetWizardBlocked={offsetWizardBlocked} onRunSetupWizard={runSetupWizard} />
     <div class="drawer-shield" data-testid="drawer-shield"></div>
   </div>
@@ -2641,6 +2717,7 @@
     position: relative; /* 16b：过渡屏覆盖层 `position: absolute; inset: 0` 的定位基准 */
     width: 100%;
     height: 100vh;
+    height: 100dvh; /* #159：手机上随地址栏收起 / 展开的动态视口高；不认 `dvh` 时留在上一行。桌面上两者相等。 */
   }
 
   /* 190：背景屏幕的指针挡板（取代 `.screen-stage` 的 `inert`）。全屏、透明，压暗层（45）之上、抽屉（47）与工具栏（50）之下，所以抽屉与工具栏照常点；
@@ -2672,6 +2749,12 @@
     transform: translateX(calc(var(--s1) * -570));
     opacity: 0;
     content-visibility: hidden;
+  }
+
+  /* #192：触屏手机上工具栏是 `安全区 + max(工具栏高, 44px)`（`Toolbar.svelte`），抽屉全显时的顶边让开同样的高（同选歌页、漫游台、模式提示条）。
+   * 工具栏滑动中的逐帧 `top`（`applyToolbarOffset`）不变。桌面与平板不变。 */
+  .settings-overlay[data-phone-touch] {
+    top: calc(var(--safe-top) + max(var(--toolbar-height), 44px));
   }
 
   /* 190：收起态的指针挡板（取代抽屉的 `inert`）：盖满抽屉、跟着它一起滑，展开时不显示。`z-index: 100` 要压过设置页里各子块的 `z-index: 1..3`（`SettingsScreen` 的侧栏、子面板、页眉；抽屉根是层叠上下文，数值只在抽屉内部比较）。 */

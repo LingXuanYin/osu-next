@@ -10,7 +10,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { openLibrary, oszOf, setByKey } from './helpers/songSelect43m'
 import { dismissNotifications, quiet } from './helpers/songSelect43v'
-import { useRealLoaderClock } from './helpers/navigation'
+import { enterSoloFromMainMenu, useRealLoaderClock } from './helpers/navigation'
 import { armFrameStall } from './helpers/frameStall'
 
 test.use({ viewport: { width: 1280, height: 720 } })
@@ -295,4 +295,64 @@ test('B-04 按开始：选歌页 300 ms OutQuint 淡出后才不画（SongSelect
   expect(gone[0]!.t - mark, '不画不早于 300 ms').toBeGreaterThan(280)
   await expect(page.getByTestId('song-select'), '129：挂起而不卸载').toHaveAttribute('data-suspended', 'true')
   await expect(page.getByTestId('player-loader')).toBeVisible()
+})
+
+// #10 A22：左列空白处长按也触发背景预览（官方 e30e332，ppy/osu PR 38105）。
+//   `SongSelect.cs:967-1004` 的 200 ms 揭示；官方删掉了 `LeftSideInteractionContainer.OnMouseDown => true`，只留详情区页头（`BeatmapDetailsArea.Header.cs:145`）与
+//   排行榜成绩列表（`BeatmapLeaderboardWedge.cs:96-115`）两处挡按下。读 `<main>` 上的 `--ss-reveal-opacity`（揭示时主内容淡到 0，松手回 1）。
+test('#10 A22：在左列空白处按住 200 ms 后揭示背景（主内容淡出），松手恢复；按在详情页头上不揭示', async ({ page }) => {
+  await openLibrary(page, [oszOf(ASH)], 3)
+  await dismissNotifications(page)
+  await quiet(page)
+  const revealOpacity = (): Promise<string> =>
+    page.getByTestId('song-select').evaluate((el) => (el as HTMLElement).style.getPropertyValue('--ss-reveal-opacity') || '1')
+  expect(await revealOpacity(), '开局不在揭示态').toBe('1')
+
+  // 在左列里找一处空白：不是按钮、链接、面板、带右键菜单的东西，也不在详情页头里。
+  const blank = await page.getByTestId('details-panel').evaluate((panel) => {
+    const rect = panel.getBoundingClientRect()
+    const bad = 'button, input, select, textarea, a[href], summary, label, [role="button"], [role="slider"], [contenteditable="true"], [data-panel-kind], [data-has-context-menu], .ss-details-header'
+    for (let y = rect.top + rect.height - 8; y > rect.top + 8; y -= 12) {
+      for (let x = rect.left + 20; x < rect.left + rect.width * 0.6; x += 12) {
+        const hit = document.elementFromPoint(x, y)
+        if (hit && panel.contains(hit) && !hit.closest(bad)) return { x, y, tag: hit.className || hit.tagName }
+      }
+    }
+    return null
+  })
+  expect(blank, '左列里有一处空白可按').not.toBeNull()
+  await page.mouse.move(blank!.x, blank!.y)
+  await page.mouse.down()
+  await expect.poll(revealOpacity, { message: '按住 200 ms 之后主内容淡出（SongSelect.cs:987）', timeout: 3000 }).toBe('0')
+  await page.mouse.up()
+  await expect.poll(revealOpacity, { message: '松手后恢复（SongSelect.cs:1006-1012）', timeout: 3000 }).toBe('1')
+
+  // 详情页头（页签那一行）挡按下：按住 400 ms 不揭示。
+  const header = (await page.locator('.ss-details-header').boundingBox())!
+  await page.mouse.move(header.x + header.width - 6, header.y + header.height / 2)
+  await page.mouse.down()
+  await page.waitForTimeout(450)
+  expect(await revealOpacity(), '按在详情页头上不揭示（BeatmapDetailsArea.Header.cs:145）').toBe('1')
+  await page.mouse.up()
+})
+
+// #10 A22（官方 1d4bea3，ppy/osu PR 38221）：mod 面板开着时被强行退出，页脚的「临时隐藏按钮」名单没清，之后点不动。
+// 本仓页脚按钮的下沉是直接由 `footerPanel === 'mods'` 算出来的（`SongSelect.svelte` 的 `.is-sunk`），没有单独的名单；选歌页退出即卸载、重进是新实例。
+// 这条钉住这一点：mod 面板开着时点工具栏主页强退，再从主菜单进选歌页，页脚按钮没有留在下沉态，Options、Mods 都能点开。
+test('#10 A22：mod 面板开着时强退回主菜单，重进选歌页后页脚按钮仍能操作', async ({ page }) => {
+  await openLibrary(page, [oszOf(ASH)], 3)
+  await dismissNotifications(page)
+  await quiet(page)
+  await page.getByTestId('footer-mods').click()
+  await expect(page.getByTestId('mods-overlay')).toBeVisible()
+  await expect(page.getByTestId('footer-options')).toHaveClass(/is-sunk/)
+  await page.getByTestId('toolbar-home').click()
+  await expect(page.getByTestId('main-menu')).toBeVisible({ timeout: 15_000 })
+  await enterSoloFromMainMenu(page)
+  await expect(page.getByTestId('song-select')).toBeVisible()
+  await expect(page.getByTestId('footer-options')).not.toHaveClass(/is-sunk/)
+  await page.getByTestId('footer-options').click()
+  await expect(page.getByTestId('options-panel')).toBeVisible()
+  await page.getByTestId('footer-mods').click()
+  await expect(page.getByTestId('mods-overlay')).toBeVisible()
 })

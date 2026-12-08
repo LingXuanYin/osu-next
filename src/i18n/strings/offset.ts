@@ -31,6 +31,9 @@ export const OffsetStrings = {
   wizardWarmingUp: msg('settings.offset.wizard_warming_up', 'Listen to the beat, then start tapping whenever you are ready'),
   wizardTapping: msg('settings.offset.wizard_tapping', 'Tap along with every beat'),
   wizardPadLabel: msg('settings.offset.wizard_pad_label', 'Tap area: click or press any key on every beat'),
+  // #159：触屏设备上的说法（没有键盘，只点圆圈）。
+  wizardStep3Touch: msg('settings.offset.wizard_step_3_touch', 'Then tap the circle on every beat, {count} taps in total.'),
+  wizardPadLabelTouch: msg('settings.offset.wizard_pad_label_touch', 'Tap area: tap on every beat'),
   wizardProgress: msg('settings.offset.wizard_progress', 'Recorded {count} / {target} taps'),
   wizardLastTap: msg('settings.offset.wizard_last_tap', 'Last tap {value}'),
   wizardLastTapIgnored: msg('settings.offset.wizard_last_tap_ignored', 'Last tap {value} (not counted)'),

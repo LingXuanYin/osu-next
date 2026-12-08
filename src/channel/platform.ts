@@ -32,6 +32,9 @@ export interface ChannelCaps {
   blobMedia: boolean
   /** 首次运行向导。 */
   firstRunWizard: boolean
+  /** 注册 PWA 的 service worker（`public/sw.js`，#159）。渠道包要么不带 sw.js、CSP 也不放行 Worker（小红书），
+   *  要么页面由宿主平台托管、缓存归平台管（Devvit：每个应用版本换一个 webview 源），都不注册。 */
+  serviceWorker: boolean
 }
 
 const CAPS: Record<Channel, ChannelCaps> = {
@@ -45,6 +48,7 @@ const CAPS: Record<Channel, ChannelCaps> = {
     hostStorage: null,
     bundledBeatmap: false,
     blobMedia: true,
+    serviceWorker: true,
     firstRunWizard: true,
   },
   rednote: {
@@ -57,6 +61,7 @@ const CAPS: Record<Channel, ChannelCaps> = {
     hostStorage: 'xhs',
     bundledBeatmap: true,
     blobMedia: false,
+    serviceWorker: false,
     firstRunWizard: false,
   },
   devvit: {
@@ -71,6 +76,7 @@ const CAPS: Record<Channel, ChannelCaps> = {
     // CSP 是否放行 blob: 媒体没有文档；Web Audio 播放不受影响，先用它。
     blobMedia: false,
     // 向导里有登录与在线导入的步骤，在 Devvit 里没验过，先不弹。
+    serviceWorker: false,
     firstRunWizard: false,
   },
 }

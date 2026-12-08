@@ -34,6 +34,8 @@ const HIT_TARGET_OFFSET = -24
 /** 物件容器（`"Masked hit objects content"`）再左缩 `hit_target_width / 2 + hit_target_offset`（`:138`）——它的左缘就是判定线，
  *  物件在 `ScrollingHitObjectContainer` 里以这个左缘为 x = 0（`OverlappingScrollAlgorithm.PositionAt`）。 */
 const HIT_OBJECT_CONTAINER_LEFT_PADDING = HIT_TARGET_WIDTH / 2 + HIT_TARGET_OFFSET
+/** 判定线离鼓面区域右缘的距离（局部单位，= 76）。#159 纵向轨道在没有输入鼓面时用它定判定线（`trackFrame.ts`）。 */
+export const TAIKO_HIT_TARGET_FROM_DRUM_UNITS = HIT_OBJECT_CONTAINER_LEFT_PADDING
 /** 判定线的 x：180 + 76 = 256 局部单位 = `1.28 × barHeight`（1280×720 下 240 px）。 */
 const HIT_TARGET_X_UNITS = INPUT_DRUM_WIDTH + HIT_OBJECT_CONTAINER_LEFT_PADDING
 

@@ -177,3 +177,11 @@ test('judgementLabel/judgementSlug/judgementColourVar：六个基础档次都有
   assert.equal(new Set(slugs).size, slugs.length)
   assert.ok(slugs.every((s) => /^[a-z-]+$/.test(s)))
 })
+
+test('#160: arcade rows are the mode-defined kinds in display order, Miss always shown', async () => {
+  const { arcadeStatisticsForDisplay } = await import('./resultsBreakdown.ts')
+  const rows = arcadeStatisticsForDisplay([HitResult.Miss, HitResult.Great, HitResult.Ok], new Map([[HitResult.Great, 7], [HitResult.Ok, 1]]), new Map())
+  assert.deepEqual(rows.map((r) => [r.result, r.count, r.maxCount]), [[HitResult.Great, 7, null], [HitResult.Ok, 1, null], [HitResult.Miss, 0, null]])
+  const noMiss = arcadeStatisticsForDisplay([HitResult.Great], new Map(), new Map())
+  assert.deepEqual(noMiss.map((r) => r.result), [HitResult.Great, HitResult.Miss])
+})

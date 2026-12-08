@@ -202,7 +202,8 @@ export function layoutDrawables(layout: SkinLayoutInfo, rulesetShortName: string
   return layout.drawableInfo.get(rulesetShortName ?? GLOBAL_IDENTIFIER)
 }
 
-export type HudRole = 'health' | 'score' | 'accuracy' | 'combo' | 'keyCounter' | 'songProgress' | 'hitError'
+/** `flowKeyCounter`：#158 的 Flow 按键计数器（官方 `FlowKeyCounterDisplay`，b1419e36），与原有按键计数器并存，所以单独一个角色（不顶替 `keyCounter` 的条目）。 */
+export type HudRole = 'health' | 'score' | 'accuracy' | 'combo' | 'keyCounter' | 'flowKeyCounter' | 'songProgress' | 'hitError'
 /** `legacy`：旧版皮肤的位图件（官方 `Legacy*`）；`builtin`：本仓的内置外观（官方 `Argon*` 与 Triangles 的 `Default*`，本仓只有一套内置外观）。 */
 export type HudFamily = 'legacy' | 'builtin'
 
@@ -224,11 +225,25 @@ const HUD_COMPONENT_TYPES: Readonly<Record<string, { role: HudRole; family: HudF
   LegacyKeyCounterDisplay: { role: 'keyCounter', family: 'legacy' },
   ArgonKeyCounterDisplay: { role: 'keyCounter', family: 'builtin' },
   DefaultKeyCounterDisplay: { role: 'keyCounter', family: 'builtin' },
-  // 歌曲进度：旧版是圆形（`LegacySongProgress`）、其余是条（Argon / Default 都画成本仓的 Argon 条）；误差条只有 `BarHitErrorMeter` 一种，旧版与 Argon 是同一个类、位置不同。
+  FlowKeyCounterDisplay: { role: 'flowKeyCounter', family: 'builtin' },
+  // 歌曲进度：旧版是圆形（`LegacySongProgress`）、其余是条（Argon / Default 都画成本仓的 Argon 条）。
   LegacySongProgress: { role: 'songProgress', family: 'legacy' },
   ArgonSongProgress: { role: 'songProgress', family: 'builtin' },
   DefaultSongProgress: { role: 'songProgress', family: 'builtin' },
+  // 误差条三种（#10 A7、A15）：竖条 `BarHitErrorMeter`、彩色方块条 `ColourHitErrorMeter`、旧版横条 `LegacyBarHitErrorMeter`；种类见 `hitErrorMeterKind`。都不用位图。
   BarHitErrorMeter: { role: 'hitError', family: 'builtin' },
+  ColourHitErrorMeter: { role: 'hitError', family: 'builtin' },
+  LegacyBarHitErrorMeter: { role: 'hitError', family: 'legacy' },
+}
+
+/** 误差条的种类：`bar` 竖条（`BarHitErrorMeter`）、`colour` 彩色方块条（`ColourHitErrorMeter`）、`legacyBar` 旧版横条（`LegacyBarHitErrorMeter`）。 */
+export type HitErrorMeterKind = 'bar' | 'colour' | 'legacyBar'
+
+const HIT_ERROR_METER_KINDS: Readonly<Record<string, HitErrorMeterKind>> = { BarHitErrorMeter: 'bar', ColourHitErrorMeter: 'colour', LegacyBarHitErrorMeter: 'legacyBar' }
+
+/** 布局里的类型名是哪种误差条；不是误差条返回 null。 */
+export function hitErrorMeterKind(typeName: string): HitErrorMeterKind | null {
+  return HIT_ERROR_METER_KINDS[typeName] ?? null
 }
 
 /** 布局里的类型名对应本仓哪一件可替换的 HUD 部件；不是这几件（底板、其他误差条种类……）返回 null。 */

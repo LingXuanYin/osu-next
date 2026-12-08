@@ -25,6 +25,7 @@
   import { buildWizardBeatTrack, type WizardBeatTrack } from './offset/offsetWizardTrack.ts'
   import { WIZARD_BEAT_PERIOD_MS, WIZARD_MIN_VALID_TAPS, WIZARD_TARGET_TAPS, WIZARD_WARMUP_BEATS } from './offset/offsetWizard.ts'
   import { wizardRunState, type WizardRunState } from './offset/offsetWizardRun.ts'
+  import { deviceProfile } from '../platform/deviceProfile.ts'
 
   /** 带 `ms` 的数值：数字定宽，单位保持自然宽（`m` 的前进宽是 `0` 的 1.64 倍，塞进数字格会和 `s` 叠在一起）。 */
   const OFFSET_VALUE_PLAIN: readonly string[] = [...DEFAULT_NEVER_FIXED_WIDTH, 'm', 's']
@@ -202,6 +203,8 @@
   const lastTapParts = $derived(aroundHole(t(run.phase === 'running' && run.lastTap && !run.lastTap.counted ? O.wizardLastTapIgnored : O.wizardLastTap, { value: HOLE })))
 
   const progressRatio = $derived(Math.min(1, run.validTapCount / WIZARD_TARGET_TAPS))
+  /** #159：触屏设备上没有键盘，说明文字只说点圆圈；圆圈与按钮放大（样式见 `:root[data-input='touch']` 一节）。 */
+  const touchInput = $derived($deviceProfile.input === 'touch')
   const warmingUp = $derived(phase === 'running' && run.phase === 'running' && run.lastTap === null && run.validTapCount === 0)
 </script>
 
@@ -214,7 +217,7 @@
       <ol class="wizard-steps">
         <li>{t(O.wizardStep1)}</li>
         <li>{t(O.wizardStep2, { count: WIZARD_WARMUP_BEATS })}</li>
-        <li>{t(O.wizardStep3, { count: WIZARD_TARGET_TAPS })}</li>
+        <li>{t(touchInput ? O.wizardStep3Touch : O.wizardStep3, { count: WIZARD_TARGET_TAPS })}</li>
       </ol>
       <p class="wizard-note">{t(O.wizardNote, { offset: offsetValueLabel(startOffsetMs) })}</p>
       <div class="wizard-actions">
@@ -231,7 +234,7 @@
         class="wizard-pad"
         style:--pulse={pulse}
         onpointerdown={onPadPointerDown}
-        aria-label={t(O.wizardPadLabel)}
+        aria-label={t(touchInput ? O.wizardPadLabelTouch : O.wizardPadLabel)}
         data-testid="offset-wizard-pad"
       >
         <span class="wizard-pad-ring"></span>
@@ -374,6 +377,25 @@
     border-radius: 50%;
     background: transparent;
     cursor: pointer;
+    /* #159：连点时不触发双击缩放、长按菜单与滚动，按下立即发 pointerdown。没有视觉效果，桌面上不变。 */
+    touch-action: none;
+    -webkit-touch-callout: none;
+  }
+
+  /* #159：触屏设备上敲击区放大到手指好点的尺寸（宽度不超过视口的 70%），按钮至少 48 px 高（手指的最小点按目标）。桌面不受影响。 */
+  :global(:root[data-input='touch']) .wizard-pad {
+    width: min(16rem, 70vw);
+    height: min(16rem, 70vw);
+  }
+
+  :global(:root[data-input='touch']) .wizard-pad-core {
+    width: 50%;
+    height: 50%;
+  }
+
+  :global(:root[data-input='touch']) .wizard-button {
+    height: auto;
+    min-height: 48px;
   }
 
   .wizard-pad-ring {

@@ -6,10 +6,11 @@
 
 import { createIdbStore } from '../storage/kvStore.ts'
 import { CHANNEL_CAPS } from '../channel/platform.ts'
-import { pushError } from '../shell/notifications.ts'
+import { pushError, pushInfo } from '../shell/notifications.ts'
 import { t } from '../i18n/index.ts'
 import { AccountStrings } from '../i18n/strings/account.ts'
 import { OsuAccount, readCallbackFragment, type AccountNotice } from './osuAccount.ts'
+import { createPopupSignIn, relayChannel } from './oauthPopup.ts'
 
 const NOTICE_TEXT = {
   stateMismatch: AccountStrings.noticeStateMismatch,
@@ -25,7 +26,8 @@ export const osuAccount = new OsuAccount({
   now: () => Date.now(),
   randomBytes: (n) => crypto.getRandomValues(new Uint8Array(n)),
   origin: window.location.origin,
-  notify: (notice) => void pushError(t(NOTICE_TEXT[notice])),
+  // 玩家在授权页点了取消不是出错：提示一句已取消，不用错误样式（#199）。
+  notify: (notice) => void (notice === 'denied' ? pushInfo(t(NOTICE_TEXT[notice])) : pushError(t(NOTICE_TEXT[notice]))),
   clearFragment: () => history.replaceState(history.state, '', `${location.pathname}${location.search}`),
   // 跟着站点根走（Pages 构建的 base 是 `/suwebo/`）：纯静态托管上落到构建里的静态「未启用」文件，不产生 404。
   statusUrl: `${import.meta.env.BASE_URL}api/osu/status`,
@@ -49,8 +51,23 @@ export function startOsuAccount(): void {
   else setTimeout(run, 0)
 }
 
-/** 跳 osu! 授权页。 */
+// #199：授权在居中的弹窗里进行，主窗口不跳走（整页跳转会打断 Web Audio 与漫游的播放）。弹窗被拦截时退回整页跳转。协议与校验见 `oauthPopup.ts`。
+const popupSignIn = createPopupSignIn({
+  open: (url, name, features) => window.open(url, name, features),
+  assign: (url) => location.assign(url),
+  metrics: () => ({ screenX: window.screenX, screenY: window.screenY, outerWidth: window.outerWidth, outerHeight: window.outerHeight }),
+  origin: location.origin,
+  channel: relayChannel(),
+  addMessageListener: (listener) => {
+    window.addEventListener('message', listener)
+    return () => window.removeEventListener('message', listener)
+  },
+  expectedState: () => osuAccount.pendingState(),
+  complete: (fragment) => osuAccount.completeFromRelay(fragment),
+  failed: () => void pushError(t(NOTICE_TEXT.exchangeFailed)),
+})
+
+/** 打开 osu! 授权页（弹窗；被拦截时整页跳转）。弹窗还开着时只把它提到前台。 */
 export function beginOsuSignIn(): void {
-  const url = osuAccount.signInUrl()
-  if (url !== null) location.assign(url)
+  popupSignIn.begin(() => osuAccount.signInUrl())
 }

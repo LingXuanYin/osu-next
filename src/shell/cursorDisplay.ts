@@ -7,7 +7,9 @@
 //   · 菜单光标的可见性：`MenuCursorContainer.cs:94-128`（`updateState` / `getCursorVisibility`）；最近一次输入是否来自鼠标：`MouseInputDetector`（`:263-285`）。
 //   · 空闲：`GameIdleTracker(6000)`（`OsuGame.cs:1088`）= `IdleTracker`（`IdleTracker.cs:29-100`）+ `AllowIdle = FocusedDrawable == null`（`GameIdleTracker.cs:25`）。
 //   · 屏幕是否要光标 / 是否在非鼠标输入时隐藏：`OsuGame.cs:1065`、`:1727`（`CursorVisible`，启动屏为假，`StartupScreen.cs:17`）、`:1810`（`HideMenuCursorOnNonMouseInput`，只有 `Player` 为真，`Player.cs:73`）。
-// 触屏分支（`GameplayCursorDuringTouch`）与官方一样不在本期（Q1）。
+// 触屏分支（#159）：最近一次指针输入来自触屏、且设置 `GameplayCursorDuringTouch` 关着时，菜单光标收起（`GlobalCursorDisplay.cs:63-69`，
+// `hasValidInput = lastMouseSource != null && (showDuringTouch || lastMouseSource is not ISourcedFromTouch)`）。按每次输入的来源判，不按设备：
+// 带触屏的笔记本换回鼠标，光标就回来。游玩光标的同一条规则在 `cursorVisuals.ts` 的 `gameplayCursorVisible`，这里不改提供者的悬停判定。
 import { MenuCursorMotion, type MenuCursorPose } from './menuCursorMotion.ts'
 import { cursorTapOnDown, cursorTapOnUp, cursorTapSound, type CursorTapSound } from '../audio/ui/uiSoundRules.ts'
 
@@ -19,6 +21,8 @@ export interface CursorDisplayOptions {
   readonly random?: () => number
   /** 视口宽度（像素），点击音声像的分母（官方 `DrawWidth`）；缺省读 `window.innerWidth`。 */
   readonly viewportWidth?: () => number
+  /** #159：设置「触屏时显示光标」（官方 `GameplayCursorDuringTouch`，默认关），每帧读一次；不给就是关。 */
+  readonly showDuringTouch?: () => boolean
 }
 
 /** 指针悬停的「元素链」只需要能往上走：DOM 的 `Element` 满足。单测用假节点。 */
@@ -66,6 +70,8 @@ export class CursorDisplay {
   private showCursor = true
   /** 当前屏幕是否在「最近一次输入不是鼠标」时隐藏菜单光标（官方 `HideCursorOnNonMouseInput`）。 */
   private hideOnNonMouseInput = false
+  /** #159：最近一次指针输入来自触屏（官方 `lastMouseSource is ISourcedFromTouch`）。 */
+  private lastSourceTouch = false
   /** 官方 `lastInputWasMouse` 初值为假（`new Bindable<bool>()`）。 */
   private lastInputWasMouse = false
   /** 官方 `game.IsActive`。 */
@@ -91,6 +97,7 @@ export class CursorDisplay {
   private readonly playTap: ((tap: CursorTapSound) => void) | undefined
   private readonly random: () => number
   private readonly viewportWidth: () => number
+  private readonly showDuringTouch: () => boolean
 
   constructor(host: CursorDisplayHost, options?: CursorDisplayOptions) {
     this.host = host
@@ -98,6 +105,7 @@ export class CursorDisplay {
     this.playTap = options?.playTap
     this.random = options?.random ?? Math.random
     this.viewportWidth = options?.viewportWidth ?? (() => (typeof window === 'undefined' ? 0 : window.innerWidth))
+    this.showDuringTouch = options?.showDuringTouch ?? (() => false)
   }
 
   // ---- 点击音（44 E12，官方 `MenuCursorContainer.OnMouseDown` / `OnMouseUp`，`MenuCursorContainer.cs:175-216`） ----
@@ -107,13 +115,13 @@ export class CursorDisplay {
    * 只在菜单光标是当前光标时响（官方 `State.Value == Visibility.Visible`，即 `menuActive`；空闲淡出不算，那只是 PopOut，State 仍是 Visible）。不节流。
    */
   buttonDown(): void {
-    const base = cursorTapOnDown(this.menuActive)
+    const base = cursorTapOnDown(this.menuActive && this.validInput())
     if (base !== null) this.emitTap(base)
   }
 
   /** 任一鼠标键松开；`buttonsRemaining` 是松开之后仍按着的键位掩码（DOM `MouseEvent.buttons`）。所有键都松开才播。 */
   buttonUp(buttonsRemaining: number): void {
-    const base = cursorTapOnUp(this.menuActive, buttonsRemaining !== 0)
+    const base = cursorTapOnUp(this.menuActive && this.validInput(), buttonsRemaining !== 0)
     if (base !== null) this.emitTap(base)
   }
 
@@ -195,6 +203,19 @@ export class CursorDisplay {
 
   // ---- 输入事件（时间是调用方的毫秒时基，与 `frame` 的 `now` 同一个） ----
 
+  /**
+   * #159：这次指针事件的来源（DOM `PointerEvent.pointerType`），在 `pointerMove` / `pointerDown` / `pointerUp` 之前调。
+   * 只有 'touch' 算触屏（官方 `ISourcedFromTouch`）；笔与鼠标都不算。
+   */
+  pointerSource(pointerType: string): void {
+    this.lastSourceTouch = pointerType === 'touch'
+  }
+
+  /** 官方 `hasValidInput`（`GlobalCursorDisplay.cs:64`）：有过指针输入，且不是「触屏来源、设置又关着」。 */
+  private validInput(): boolean {
+    return this.hasPointer && (!this.lastSourceTouch || this.showDuringTouch())
+  }
+
   /** 记下指针位置；位置变了（或第一次有位置）就要重做命中检测。 */
   private setPointer(x: number, y: number): void {
     if (!this.hasPointer || x !== this.x || y !== this.y) this.hoverDirty = true
@@ -253,7 +274,7 @@ export class CursorDisplay {
     if (this.lastInteractionMs === null) this.lastInteractionMs = nowMs
 
     this.hovered = this.hasPointer && this.showCursor ? this.resolveHoveredProvider() : null
-    this.menuActive = this.hasPointer && this.showCursor && this.hovered === null
+    this.menuActive = this.validInput() && this.showCursor && this.hovered === null
 
     const idle = nowMs - this.lastInteractionMs > IDLE_AFTER_MS && !this.host.inputFocused()
     const combined = this.menuActive && this.cursorVisibility(idle)

@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/hero-banner.svg" alt="su!webo — Unofficial osu!lazer browser port" width="100%" />
+<img src="docs/assets/hero-banner.svg" alt="osu!next — Unofficial osu!lazer browser port" width="100%" />
 
 <br />
 <br />
@@ -11,13 +11,14 @@
 [![License: Custom](https://img.shields.io/badge/License-Custom-ff66ab.svg)](LICENSE)
 [![Live Demo](https://img.shields.io/badge/Play%20Online-suwebo.anti--entropy.link-36cbe2?logo=googlechrome&logoColor=white)](https://suwebo.anti-entropy.link)
 [![GitHub Pages](https://img.shields.io/badge/Mirror-GitHub%20Pages-6e5494?logo=github&logoColor=white)](https://lingxuanyin.github.io/suwebo/)
+[![X](https://img.shields.io/badge/X-@YGNC232031-000000?logo=x&logoColor=white)](https://x.com/YGNC232031/status/2127267299203960899)
 [![Node](https://img.shields.io/badge/Node.js-24+-339933?logo=nodedotjs&logoColor=white)](package.json)
 
 <br />
 
-### **[▶ Play Online (suwebo.anti-entropy.link)](https://suwebo.anti-entropy.link)** &nbsp;·&nbsp; **[GitHub Pages Mirror](https://lingxuanyin.github.io/suwebo/)**
+### **[▶ Play Online (suwebo.anti-entropy.link)](https://suwebo.anti-entropy.link)** &nbsp;·&nbsp; **[GitHub Pages Mirror](https://lingxuanyin.github.io/suwebo/)** &nbsp;·&nbsp; **[X (@YGNC232031)](https://x.com/YGNC232031/status/2127267299203960899)**
 
-*An unofficial, pure client-side browser port of [osu!lazer](https://github.com/ppy/osu) ([osu.ppy.sh](https://osu.ppy.sh/), `ppy/osu`, MIT) — all four rulesets, upstream-verified algorithms, zero backend. Repository: [LingXuanYin/suwebo](https://github.com/LingXuanYin/suwebo).*
+*An unofficial, pure client-side browser port of [osu!lazer](https://github.com/ppy/osu) ([osu.ppy.sh](https://osu.ppy.sh/), `ppy/osu`, MIT) — all four rulesets, upstream-verified algorithms, zero backend. Formerly su!webo. Repository: [LingXuanYin/suwebo](https://github.com/LingXuanYin/suwebo).*
 
 <sub>Pre-release preview (changes waiting to be published, may be unstable): [suwebo-preview.anti-entropy.link](https://suwebo-preview.anti-entropy.link). For normal play use the main site above.</sub>
 
@@ -26,11 +27,11 @@
 ---
 
 > **Unofficial Project Disclaimer**
-> **su!webo** is an independent, unofficial project. It is **not** affiliated with or endorsed by ppy Pty Ltd. "osu!" is a trademark of ppy Pty Ltd. No official `osu-resources` assets (skins, sounds, or proprietary fonts) are used in this repository.
+> **osu!next** is an independent, unofficial project. It is **not** affiliated with or endorsed by ppy Pty Ltd. "osu!" is a trademark of ppy Pty Ltd. No official `osu-resources` assets (skins, sounds, or proprietary fonts) are used in this repository.
 
 ## Overview
 
-**su!webo** ports the core game logic, rulesets, difficulty calculators, scoring, mods, replays, storyboards, and Argon-style UI mechanics of [osu!lazer](https://github.com/ppy/osu) to the modern web platform.
+**osu!next** ports the core game logic, rulesets, difficulty calculators, scoring, mods, replays, storyboards, and Argon-style UI mechanics of [osu!lazer](https://github.com/ppy/osu) to the modern web platform.
 
 - **100% Static Front-End:** `vite build` produces a self-contained static bundle deployable to any static host. **No backend, no user accounts, no multiplayer, and no telemetry.** The only network access beyond the site itself is the beatmap listing you open yourself, which searches and downloads beatmaps from third-party mirrors.
 - **Local-First & Private:** Import your own `.osz` beatmaps, `.osk` skins, and `.osr` replays directly in the browser. Everything stays locally in IndexedDB and is never uploaded. You can also search and download beatmaps from the in-app beatmap listing, which is the one place that talks to the network: your browser contacts unofficial third-party mirrors (Mino, osu.direct, and SayoBot as a fallback) directly, so they can see your search text and IP address. Covers and previews load from the official `assets.ppy.sh` and `b.ppy.sh` hosts, which also see your IP address. Every one of these requests carries the default `Referer` naming this site, because some mirrors reject downloads without it. Nothing else is sent, and local play works fully offline.
@@ -44,7 +45,7 @@
 ## Showcase
 
 <div align="center">
-  <img src="docs/assets/screenshots/song-select.png" alt="Song Select screen in su!webo" width="96%" />
+  <img src="docs/assets/screenshots/song-select.png" alt="Song Select screen in osu!next" width="96%" />
   <br />
   <sub><em>Song Select — live star spectrum filtering, beatmap details, mod summary, and local ranking</em></sub>
 </div>
@@ -196,9 +197,9 @@ Contributions, bug reports, and parity discrepancy reports are welcome! Please r
 
 ## License & Attribution
 
-This project's source code is governed by the **[su!webo Source License](LICENSE)** (Mandatory Verbatim Attribution, Non-Rebranding & Non-Commercial).
+This project's source code is governed by the **[osu!next Source License](LICENSE)** (Mandatory Verbatim Attribution, Non-Rebranding & Non-Commercial).
 
-- **Required verbatim attribution:** Any use, fork, modification, redistribution, wrapping, or deployment/hosting of this codebase (or any portion thereof) must prominently display at first glance upon opening its source homepage, built artifact, or any downstream output — verbatim and without alteration, omission, or rebranding/renaming — the `su!webo` project identity and all four links:
+- **Required verbatim attribution:** Any use, fork, modification, redistribution, wrapping, or deployment/hosting of this codebase (or any portion thereof) must prominently display at first glance upon opening its source homepage, built artifact, or any downstream output — verbatim and without alteration, omission, or rebranding/renaming — the `osu!next` project identity and all four links:
   - Project repository: <https://github.com/LingXuanYin/suwebo>
   - Project website: <https://suwebo.anti-entropy.link/>
   - Upstream osu! repository: <https://github.com/ppy/osu>

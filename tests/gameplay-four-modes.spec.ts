@@ -62,6 +62,17 @@ for (const mode of Object.keys(EXPECTED_TOTAL) as DemoMode[]) {
     expect(total, `${mode}: 物件总数 ${total} 与该模式的期望 ${EXPECTED_TOTAL[mode]} 不符——` +
       `注册表可能分派到了别的模式，或该模式的转换链变了`).toBe(EXPECTED_TOTAL[mode])
 
+    // #10 A7：默认皮肤下误差条按模式分（官方 12df2e4）：catch 左右两份彩色方块条（`CatchArgonSkinTransformer.cs:51-69`），其余模式左右两份竖条。
+    const meterKind = mode === 'catch' ? 'colour-error' : 'hit-error'
+    const otherKind = mode === 'catch' ? 'hit-error' : 'colour-error'
+    // 一次 evaluate 读完三项：CI 的软件渲染下每次 expect 往返约 2 s，分三次读会把这条 @core 用例推过 30 s 的上限。
+    const meters = await page.evaluate(([kind, other]) => ({
+      left: document.querySelectorAll(`[data-testid="hud-${kind}-left"]`).length,
+      right: document.querySelectorAll(`[data-testid="hud-${kind}-right"]`).length,
+      otherLeft: document.querySelectorAll(`[data-testid="hud-${other}-left"]`).length,
+    }), [meterKind, otherKind] as const)
+    expect(meters, `${mode}: 误差条应为左右各一份 ${meterKind}、没有 ${otherKind}`).toEqual({ left: 1, right: 1, otherLeft: 0 })
+
     expect(errors, `${mode} 有页面错误:\n${errors.join('\n')}`).toEqual([])
   })
 }

@@ -755,7 +755,8 @@
     height: 1em;
     font-size: calc(var(--u) * 32);
     line-height: 1;
-    margin-top: calc(var(--u) * -4);
+    /* #159：触屏下按钮名放大到 12 px 时（见 `.mm-button-text`），图标往上让出按钮名多出来的那截行高（字号差 × 1.5，按钮名的行高）；桌面字号差为 0，位置不变。 */
+    margin-top: calc(var(--u) * -4 - (max(calc(var(--u) * 16), var(--mm-min-text, 0px)) - var(--u) * 16) * 1.5);
     color: var(--text-primary);
     transform-origin: calc(var(--u) * 16) calc(var(--u) * 18);
     filter: drop-shadow(0 calc(var(--u) * 2) 0 hsl(0 0% 0% / 0.2));
@@ -776,7 +777,9 @@
     align-self: end;
     justify-self: center;
     margin: 0 0 calc(var(--u) * 7) calc(var(--u) * -3);
-    font-size: calc(var(--u) * 16);
+    /* #159：触屏下不小于 12 px（`MainMenu.svelte` 在 `.menu-stage` 上写 `--mm-min-text`；桌面不写，= 16 单位）。横屏手机按钮系统缩小后 16 单位只有 7–8 px；
+     * 12 px 的按钮名在 140 单位宽的按钮里放得下（`tests/159b-…` 量过）。 */
+    font-size: max(calc(var(--u) * 16), var(--mm-min-text, 0px));
     font-weight: var(--font-weight-medium);
     /* D403：官方没给文字设颜色（`MainMenuButton.cs:139-151`），`OsuSpriteText` 默认白色；石墨底上取 `--text-primary`，字保持直立（斜的只有底）。 */
     color: var(--text-primary);

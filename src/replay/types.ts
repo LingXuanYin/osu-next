@@ -15,7 +15,7 @@
 // （`src/modes/types.ts`）保持一致：本模块不需要、也不应该 import 任何具体模式的输入事件类型
 // （那会破坏"游玩屏/回放系统不认识具体模式"这条 16 号票落地的架构不变量）。
 
-import type { RulesetId } from '../beatmap/types.ts'
+import type { PlayModeId } from '../modes/playMode.ts'
 import type { ModSettingsWire } from '../mods/modSettings.ts'
 
 /** 格式 2：加了可选字段 `modSettings`（22i，设置值进回放）。格式 1 没有这个字段，解码时全部取默认。 */
@@ -35,7 +35,8 @@ export interface ReplayFrame {
 
 export interface Replay {
   readonly formatVersion: number
-  readonly mode: RulesetId
+  /** #160：放宽到 `PlayModeId`，街机模式的回放记街机 id。 */
+  readonly mode: PlayModeId
   /** 原局选中的 mod acronym 集合（如 `['HR','DT']`）——重播时必须先用它重新烤谱面/重设时钟速率，
    *  见 `.scratch/rebuild/issues/25-replay-record-playback.md`："回放必须携带并重新施加原局
    *  mods——不携带 mods 的回放对开了 mod 的局是错的，不是简化"。 */
@@ -43,6 +44,8 @@ export interface Replay {
   /** 格式 2 起：原局各 mod 的非默认设置值（mod 缩写 → 线上形状）。`mods` 本身保持字符串数组（brief 中途裁定 2）。
    *  重放时用 `deserializeSelectedModSettings(mode, modSettings)` 还原；缺省 = 全部取默认。 */
   readonly modSettings?: ReplayModSettings
+  /** #160：街机回放录制时的转谱器版本（`ArcadeChart.converterVersion`）。观看时与当前版本不一致就报错、不往下播。官方模式的回放没有这个字段。 */
+  readonly converterVersion?: number
   /** 按 `timeMs` 升序排列（`recorder.ts`/生成器保证这一点，`codec.ts` 解码时会校验）。 */
   readonly frames: readonly ReplayFrame[]
 }

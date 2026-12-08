@@ -111,13 +111,18 @@ export interface FollowPointStart {
   readonly timePreemptMs: number
 }
 
-/** 连线的终点。时间取 `StartTime`，位置取 `StackedPosition`（`FollowPointConnection.cs:60`）；`timeFadeInMs` 即 `OsuHitObject.TimeFadeIn`，`scale` 即 `HitObject.Scale`。 */
+/**
+ * 跟随点淡入 / 缩放 / 位移 / 淡出的固定时长（ms）：官方 `FollowPointConnection.cs:95`（`const float duration = 400`，ppy/osu PR 38820）。
+ * 注释写明它是 stable 的 `HitObjectManager.TimeFadeIn` 常数 400，不用 `OsuHitObject.TimeFadeIn`（`OsuModHidden` 会改它；AR 高于 10.3 时它也低于 400）。
+ */
+export const FOLLOW_POINT_DURATION_MS = 400
+
+/** 连线的终点。时间取 `StartTime`，位置取 `StackedPosition`（`FollowPointConnection.cs:60`）；`scale` 即 `HitObject.Scale`。 */
 export interface FollowPointEnd {
   readonly kind: FollowPointKind
   readonly startTimeMs: number
   readonly x: number
   readonly y: number
-  readonly timeFadeInMs: number
   readonly scale: number
   readonly newCombo: boolean
 }
@@ -133,7 +138,6 @@ export interface FollowPoint {
   readonly fadeInMs: number
   /** 开始消失的时刻 = startTime + fraction × duration（`:121`）。 */
   readonly fadeOutMs: number
-  readonly timeFadeInMs: number
   readonly endScale: number
 }
 
@@ -175,7 +179,6 @@ export function followPointsBetween(start: FollowPointStart, end: FollowPointEnd
       rotationDeg,
       fadeInMs: fadeOutMs - preempt,
       fadeOutMs,
-      timeFadeInMs: end.timeFadeInMs,
       endScale: end.scale,
     })
   }
@@ -185,18 +188,19 @@ export function followPointsBetween(start: FollowPointStart, end: FollowPointEnd
 /**
  * 单个跟随点在 `tMs` 的状态；还没出生、或已经消失（`fadeOut + TimeFadeIn` 之后 `Expire`）时为 null。
  *   :82-93 `fp.Position = start`，`fp.Scale = 1.5·S`，`fp.Alpha = 0`，之后在 fadeIn 起：
- *          FadeIn(TimeFadeIn)（线性，`:91`）、ScaleTo(S, TimeFadeIn, Out)（`:92`）、MoveTo(end, TimeFadeIn, Out)（`:93`）；
- *   :94    在 fadeOut 起 FadeOut(TimeFadeIn)（线性），然后 Expire。
+ *          FadeIn(duration)（线性，`:97`）、ScaleTo(S, duration, Out)、MoveTo(end, duration, Out)，`duration` 是固定 400（`:95`，`FOLLOW_POINT_DURATION_MS`）；
+ *   `:100` 在 fadeOut 起 FadeOut(duration)（线性），然后 Expire。
  */
 export function followPointStateAt(p: FollowPoint, tMs: number): { x: number; y: number; alpha: number; scale: number } | null {
-  if (tMs < p.fadeInMs || tMs >= p.fadeOutMs + p.timeFadeInMs) return null
-  const x = tweenValue(p.startX, p.endX, p.fadeInMs, p.timeFadeInMs, Easing.Out, tMs)
-  const y = tweenValue(p.startY, p.endY, p.fadeInMs, p.timeFadeInMs, Easing.Out, tMs)
-  const scale = tweenValue(1.5 * p.endScale, p.endScale, p.fadeInMs, p.timeFadeInMs, Easing.Out, tMs)
+  const d = FOLLOW_POINT_DURATION_MS
+  if (tMs < p.fadeInMs || tMs >= p.fadeOutMs + d) return null
+  const x = tweenValue(p.startX, p.endX, p.fadeInMs, d, Easing.Out, tMs)
+  const y = tweenValue(p.startY, p.endY, p.fadeInMs, d, Easing.Out, tMs)
+  const scale = tweenValue(1.5 * p.endScale, p.endScale, p.fadeInMs, d, Easing.Out, tMs)
   const alpha =
     tMs < p.fadeOutMs
-      ? tweenValue(0, 1, p.fadeInMs, p.timeFadeInMs, Easing.None, tMs)
-      : tweenValue(1, 0, p.fadeOutMs, p.timeFadeInMs, Easing.None, tMs)
+      ? tweenValue(0, 1, p.fadeInMs, d, Easing.None, tMs)
+      : tweenValue(1, 0, p.fadeOutMs, d, Easing.None, tMs)
   return { x, y, alpha, scale }
 }
 

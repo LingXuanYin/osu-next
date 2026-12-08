@@ -260,6 +260,21 @@ test('setHoldDim：从没压低过就不改拓扑（master 仍只接 destination
   assert.equal(dim.gain.value, 0.25)
 })
 
+// #158：官方 17d1a105（ppy/osu #39279，tag 2026.1204.0-tachyon `HoldToConfirmOverlay.cs:65`）把同一个乘数也加到 `DrawableRuleset.Audio`（游玩层的混音器，打击音从这里出）上，
+// 修的是快速重试 / 快速退出按住时打击音不跟着变小。本仓的打击音总线 `hitsoundGain` 接在 `masterGain` 上游，压低节点在 `masterGain` 之后，所以打击音天然被压住；这条钉住这个拓扑。
+test('setHoldDim：打击音总线也被压低——hitsoundGain → masterGain → 压低节点 → destination（#158，官方 17d1a105）', () => {
+  installFakeAudioContext()
+  const manager = new AudioManager()
+  const hitsound = manager.hitsoundGain as unknown as FakeGainNode
+  const master = manager.masterGain as unknown as FakeGainNode
+  const ctx = manager.context as unknown as FakeAudioContext
+  manager.setHoldDim(0.3)
+  assert.deepEqual(hitsound.connectedTo, [master], '打击音只接 master，不绕过压低节点')
+  const dim = master.connectedTo[1] as unknown as FakeGainNode
+  assert.deepEqual(dim.connectedTo, [ctx.destination])
+  assert.equal(dim.gain.value, 0.3)
+})
+
 test('setHoldDim：乘数逐次更新（精确值，不渐近），夹在 [0,1]；撤掉（1）时节点回到单位增益；不碰 master 的音量', () => {
   installFakeAudioContext()
   const manager = new AudioManager()

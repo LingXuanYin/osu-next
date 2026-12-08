@@ -8,7 +8,6 @@
 // 全站不变量）。
 
 import type { Container } from 'pixi.js'
-import type { RulesetId } from '../beatmap/types.ts'
 import type { AudioClock } from '../engine/AudioClock.ts'
 import { OsuRuleset } from './osu/OsuRuleset.ts'
 import { OsuPlayfieldRenderer } from './osu/OsuPlayfieldRenderer.ts'
@@ -27,11 +26,16 @@ import type { TaikoSingleTapGate } from '../mods/taikoSingleTapGate.ts'
 import type { RendererOptions } from './shared/visibilityWiring.ts'
 import { currentSkin } from '../skin/currentSkin.ts'
 import type { SkinSource } from '../skin/types.ts'
+import { isArcadeMode, type PlayModeId } from './playMode.ts'
+import { attachArcadeModeInput, createArcadeRenderer, createArcadeRuleset } from '../arcade/registry.ts'
+import type { ArcadeRenderer } from '../arcade/core/types.ts'
 
 export type { RendererOptions } from './shared/visibilityWiring.ts'
 
 /** 唯一构造点：四个模式全部在此注册，不在别处 `new` 具体实现。 */
-export function createModeRuleset(mode: RulesetId): ModeRuleset {
+export function createModeRuleset(mode: PlayModeId): ModeRuleset {
+  // #160：街机模式由街机注册表构造，官方分支不动。
+  if (isArcadeMode(mode)) return createArcadeRuleset(mode)
   switch (mode) {
     case 'osu':
       return new OsuRuleset()
@@ -51,7 +55,7 @@ export function createModeRuleset(mode: RulesetId): ModeRuleset {
  * 官方 `DrawableSpinner.ApplySkin`（`DrawableSpinner.cs:223-227`）`GetConfig<bool>(SpinnerFrequencyModulate)?.Value ?? true`，没声明就开。
  * 其余模式没有要接的皮肤声明，什么也不做。
  */
-export function applySkinToRuleset(mode: RulesetId, ruleset: ModeRuleset, skin: Pick<SkinSource, 'getConfig'> = currentSkin): void {
+export function applySkinToRuleset(mode: PlayModeId, ruleset: ModeRuleset, skin: Pick<SkinSource, 'getConfig'> = currentSkin): void {
   if (mode !== 'osu') return
   ;(ruleset as OsuRuleset).spinnerFrequencyModulate = skin.getConfig<boolean>('SpinnerFrequencyModulate') ?? true
 }
@@ -66,7 +70,8 @@ export function applySkinToRuleset(mode: RulesetId, ruleset: ModeRuleset, skin: 
  *
  *  `options`（22h-2）：渲染器的构造选项，目前只有可见性类 mod 的配置（HD / FL / CO / FI，`VisibilityConfig`）。必填：漏传会让
  *  这四个 mod 静默失效。四个分支原样转发，registry 不解读。 */
-export async function createModeRenderer(mode: RulesetId, playfieldRoot: Container, initialWidth: number, initialHeight: number, options: RendererOptions): Promise<ModeRenderer> {
+export async function createModeRenderer(mode: PlayModeId, playfieldRoot: Container, initialWidth: number, initialHeight: number, options: RendererOptions): Promise<ModeRenderer> {
+  if (isArcadeMode(mode)) return createArcadeRenderer(mode, playfieldRoot, initialWidth, initialHeight, options)
   switch (mode) {
     case 'osu':
       return OsuPlayfieldRenderer.create(playfieldRoot, initialWidth, initialHeight, options)
@@ -89,7 +94,7 @@ export async function createModeRenderer(mode: RulesetId, playfieldRoot: Contain
  * 203：`App.svelte` 的 `beginPlay` 在点「开始」时就先调一次（比游玩屏挂载早约 0.7–0.9 s），这里的调用拿到的是同一个 Promise；烘焙结果还会落盘，之后的页面会话读盘（`argonAtlasCache.ts`）。
  * 其余模式没有要预热的东西。`bakeDeps` 只给单测注入。
  */
-export function warmModeRenderer(mode: RulesetId, bakeDeps?: ArgonAtlasBakeDeps): void {
+export function warmModeRenderer(mode: PlayModeId, bakeDeps?: ArgonAtlasBakeDeps): void {
   if (mode !== 'catch') return
   // 烘焙整体失败时 `startArgonAtlasBake` 会清掉会话缓存并 reject；这里不接，渲染器 `create()` 里的 `await` 会重试并把错误照常抛给装配链。
   startArgonAtlasBake(bakeDeps).catch(() => undefined)
@@ -116,18 +121,20 @@ export interface ModeSpecificInputHandle {
  * 全站不变量），所以由这里做 `renderer as TaikoPlayfieldRenderer` 的转型，与
  * `attachModeSpecificInput` 同一模式。非 taiko 时静默无操作（其余三个模式没有这个门）。
  */
-export function setTaikoSingleTapGate(mode: RulesetId, renderer: ModeRenderer, gate: TaikoSingleTapGate | null): void {
+export function setTaikoSingleTapGate(mode: PlayModeId, renderer: ModeRenderer, gate: TaikoSingleTapGate | null): void {
   if (mode !== 'taiko') return
   ;(renderer as TaikoPlayfieldRenderer).setSingleTapGate(gate)
 }
 
 export function attachModeSpecificInput(
-  mode: RulesetId,
+  mode: PlayModeId,
   target: HTMLElement,
   clock: AudioClock,
   ruleset: ModeRuleset,
   renderer: ModeRenderer,
 ): ModeSpecificInputHandle | null {
+  // #160：`renderer` 是同一局 `createModeRenderer` 造出来的街机渲染器（见上方配对约定）。
+  if (isArcadeMode(mode)) return attachArcadeModeInput(mode, target, clock, ruleset, renderer as ArcadeRenderer)
   switch (mode) {
     case 'catch':
       return attachCatchInput(target, clock, ruleset as CatchRuleset)

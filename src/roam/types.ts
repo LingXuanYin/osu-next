@@ -47,7 +47,12 @@ export interface RoamSet {
   readonly coverUrl: string
   readonly previewUrl: string
   readonly difficulties: readonly RoamDifficulty[]
+  /** #199：来自本地谱面库（`localSource.ts` 转出来的）：没有在线的状态与年份（`.osu` 里不带），过滤时不看这两项；封面、试听地址为空串（不联网）。 */
+  readonly local?: true
 }
+
+/** #199 漫游的谱面来源（调谐抽屉）：`online` 只从镜像找（库里已有的垫底，现状）；`mixed` 镜像加本地谱面库；`local` 只用本地谱面库，不发任何网络请求。 */
+export type RoamSource = 'online' | 'mixed' | 'local'
 
 export interface RoamFilters {
   readonly mode: RulesetId
@@ -71,6 +76,8 @@ export interface RoamFilters {
   readonly exploration: number
   /** 推荐列表的张数。 */
   readonly listSize: number
+  /** #199：谱面来源。缺省 `online`（老用户的设置里没有这一项，读回来也是它）。 */
+  readonly source: RoamSource
 }
 
 export type RoamReason = 'tags' | 'mapper' | 'stars' | 'explore'
@@ -99,6 +106,8 @@ export interface RoamPlayInfo {
   readonly assist?: RoamAssistStats
   /** #120：这一局结束时电台自动在手（不是人打完的；Autoplay 局也算）。巡航记录与本趟计数只算人打完的局。缺省 = 人打完。 */
   readonly endedUnderAuto?: boolean
+  /** #160 S3：街机局（漫游台在街机模式下开的一局）。结算时卡照样离开流，但不写历史结局、不重读口味：漫游的画像、历史、巡航记录只读官方局。 */
+  readonly untracked?: true
 }
 
 /** #87 D5：混合局的手打段（`roam/humanSegmentStats.ts`）：手打的物件数、判定了的物件数、手打段的准确率（0..1）。 */
@@ -122,9 +131,11 @@ export const DEFAULT_ROAM_FILTERS: RoamFilters = Object.freeze({
   lnRatio: null,
   exploration: 0.45,
   listSize: 5,
+  source: 'online',
 })
 
 const MODES: readonly RulesetId[] = ['osu', 'taiko', 'catch', 'mania']
+const SOURCES: readonly RoamSource[] = ['online', 'mixed', 'local']
 const CATEGORIES: readonly ListingCategory[] = ['any', 'leaderboard', 'ranked', 'qualified', 'loved', 'pending', 'wip', 'graveyard']
 const MAX_TAGS = 50
 const MAX_TAG_LENGTH = 40
@@ -186,5 +197,6 @@ export function sanitizeRoamFilters(raw: unknown): RoamFilters {
     lnRatio: closedRange(raw.lnRatio, 0, 1, false),
     exploration: isNum(raw.exploration) && Number.isFinite(raw.exploration) ? clamp(raw.exploration, 0, 1) : d.exploration,
     listSize: typeof raw.listSize === 'number' && Number.isInteger(raw.listSize) && raw.listSize >= 1 && raw.listSize <= 20 ? raw.listSize : d.listSize,
+    source: SOURCES.includes(raw.source as RoamSource) ? (raw.source as RoamSource) : d.source,
   }
 }

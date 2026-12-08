@@ -60,6 +60,13 @@ export function maniaComboPlacement(comboPosition: number, scrollDirection: Scro
     : { anchor: { x: 0.5, y: 0 }, origin: { x: 0.5, y: 0.5 }, position: { x: 0, y }, scale: { x: 1, y: 1 } }
 }
 
+/**
+ * 旧版按键计数器内部的几何（#10 A15）。官方 f06789b、f5f9e91、3fe1c05 对齐 stable 之后（`LegacyKeyCounterDisplay.cs:31-47`、`LegacyKeyCounter.cs:18`、`:90`、`:106`，`2026.1204.0-tachyon`）：
+ * 背景图（右上锚点、左上原点、旋转 90°、横向 1.05 倍）X = 1；键列（右上锚点与原点、竖排）Y = 7.35、间距 1.2、X = 0（原来 Y 7、间距 1.8、X −1.5）；
+ * 每键 46 × 46；按下整键 160 ms `Easing.Out` 缩到 0.8（原来 0.75）。
+ */
+export const LEGACY_KEY_COUNTER = { backgroundX: 1, flowX: 0, flowY: 7.35, spacing: 1.2, keySize: 46, pressedScale: 0.8, transitionMs: 160 } as const
+
 /** `OsuLegacySkinTransformer.cs:65-73`：中右锚点、右上原点、位置 (0, −40 × 1.6)。 */
 export function keyCounterPlacement(): Placement {
   return { anchor: { x: 1, y: 0.5 }, origin: { x: 1, y: 0 }, position: { x: 0, y: -40 * 1.6 }, scale: { x: 1, y: 1 } }

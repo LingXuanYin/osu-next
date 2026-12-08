@@ -2852,3 +2852,22 @@ textarea {
   display: grid;
   place-items: center;
 }
+
+/* #159 第 1 节：安全区（刘海、圆角、底部横条）的公共变量，与 `src/app.css` 同一份（说明见那边）。没有这类区域的设备上全为 0。 */
+:root {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+}
+
+/* #192 全站层级（z-index）约定，数值与 `src/shell/mobile/layers.ts` 的 `LAYER` 一致（`layers.test.mts` 核对）。新代码写 `z-index: var(--layer-*)`，既有组件的字面量不重排。 */
+:root {
+  --layer-screen-top: 41; /* 屏内内容的上限：屏幕自己的面板、选歌页的浮起层 */
+  --layer-mode-fit-banner: 44; /* 横竖屏提示条（ModeFitBanner） */
+  --layer-screen-dim: 45; /* 屏幕压暗层（ScreenDim） */
+  --layer-panel: 48; /* 手机上铺满视口的全屏面板（竖屏设置、找谱、Mods） */
+  --layer-sheet: 52; /* Bottom Sheet（漫游抽屉、选歌筛选），高于工具栏 50/51 */
+  --layer-toast: 62; /* 手机顶部单条通知横幅（现有托盘 60） */
+  --layer-popup: 75; /* 弹出菜单、tooltip、下拉、确认框这一带的下限 */
+}

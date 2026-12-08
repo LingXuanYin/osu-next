@@ -86,6 +86,8 @@ export const ModDescriptionStrings: Readonly<Record<string, Message>> = {
   'catch:MR': msg('mods.description.catch.mr', 'Fruits are flipped horizontally.'),
   // osu.Game.Rulesets.Catch/Mods/CatchModRelax.cs:22
   'catch:RX': msg('mods.description.catch.rx', 'Use the mouse to control the catcher.'),
+  // osu.Game.Rulesets.Catch/Mods/CatchModRottenFruits.cs:25（tag 2026.1204.0-tachyon，#158）
+  'catch:RF': msg('mods.description.catch.rf', 'The fruit has gone bad... dodge it!'),
   // osu.Game.Rulesets.Mania/Mods/ManiaModEasy.cs:14
   'mania:EZ': msg('mods.description.mania.ez', 'More forgiving HP drain, less accuracy required, and extra lives!'),
   // osu.Game.Rulesets.Mania/Mods/ManiaModHidden.cs:32

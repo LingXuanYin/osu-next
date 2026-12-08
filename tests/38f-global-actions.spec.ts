@@ -75,6 +75,34 @@ test.describe('38f：全局动作、音量浮层、屏幕提示条', () => {
     //       `handleAction` 的隐藏分支改成「先改音量再出浮层」→ 首键音量就变，红。
   })
 
+  // ppy/osu PR 38956：全局 Alt+滚轮调音量（`ScrollAdjustsVolume(requireAltPressed: true)`），含设置抽屉这类浮层。
+  // 「Alt 加 Shift / Ctrl / Meta 不算」与「按键绑定行不调」的判据在单测里（`isGlobalAltScroll`）。
+  // 这里不测 Alt+Shift：Chromium 会把 Shift+滚轮的纵向滚动转成横向（deltaY 变 0），拔掉 Shift 排除后本用例照样不调音量，所以 e2e 证明不了它；排除逻辑由单测守住。
+  test('A23 Alt+滚轮在设置抽屉开着时也调主音量；不按 Alt 的滚轮不调', async ({ page }) => {
+    await gotoSongSelect(page)
+    await page.getByTestId('toolbar-settings').click()
+    const drawer = page.getByTestId('settings-screen')
+    await expect(drawer).toBeVisible()
+    const before = (await readBuses(page)).master
+    // 合成滚轮事件（Playwright 的 `mouse.wheel` 不带修饰键）：落在抽屉里，冒泡到窗口上的全局处理。
+    const wheelOnDrawer = (altKey: boolean): Promise<void> =>
+      drawer.evaluate((el, alt) => {
+        el.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, deltaMode: 0, bubbles: true, cancelable: true, altKey: alt }))
+      }, altKey)
+
+    await wheelOnDrawer(false)
+    await wheelOnDrawer(false)
+    await page.waitForTimeout(200)
+    expect(await overlay(page).getAttribute('data-visible'), '没按 Alt：不出音量浮层').toBe('false')
+    expect((await readBuses(page)).master, '没按 Alt：不调音量').toBeCloseTo(before, 6)
+
+    // 隐藏时第一格只出浮层（官方 `VolumeOverlay.Adjust`），第二格起改主音量。
+    await wheelOnDrawer(true)
+    await expectOverlay(page, true)
+    await wheelOnDrawer(true)
+    await expect.poll(async () => (await readBuses(page)).master).toBeGreaterThan(before)
+  })
+
   test('T4 静音（Ctrl+F4）：出浮层、总线主音量为 0；设置里的主音量不变；再按恢复；刷新后不静音（运行时状态，不落盘）', async ({ page }) => {
     await gotoSongSelect(page)
     await importSets(page, [SET_X])

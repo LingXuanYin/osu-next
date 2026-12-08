@@ -78,3 +78,10 @@ test('行的搜索词接上搜索：按键位文字找得到、按空槽位的�
   assert.equal(keyBindingRowMatches('z', row), true)
   assert.equal(keyBindingRowMatches('空', row), false, '「(空)」是显示用的占位，不是键位，不参与搜索')
 })
+
+// #10 A19（官方 0723b2e，ppy/osu PR 39230）：改键行里「取消」「清除」两个按钮的文字不进 FilterTerms，否则搜「clear mods」这类词时每一行都因为带着这两个按钮而命中。
+// 本仓的行搜索词只有动作描述与键位文字（`keyBindingRowTerms`），按钮文字从来没进过；这条钉住它别被改回去。
+test('行的搜索词不含取消 / 清除按钮的文字：搜 cancel、clear、取消、清除 一行都不命中', () => {
+  const row = keyBindingRowTerms('左键', [{ keys: ['z'] }, { keys: ['x'] }])
+  for (const query of ['cancel', 'clear', '取消', '清除', 'clear mods']) assert.equal(keyBindingRowMatches(query, row), false, query)
+})

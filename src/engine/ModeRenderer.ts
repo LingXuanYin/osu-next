@@ -83,5 +83,7 @@ export interface ModeRenderer {
    *  此时 `currentSkin` 与各模式纹理桥已经切到目标开关（`currentSkin.ts` 的 `SkinSwapParticipant`），渲染器把新部件换上，之后的第一帧整体是新开关的画面。
    *  不实现就是渲染器逐帧按 `currentSkin` 与纹理桥现取，换层不需要它做什么（mania：逐列贴图计划按 `skinTextureGeneration()` 失效重算）。 */
   prepareSkinSwap?(skin: ComposedSkin): Promise<() => void>
+  /** 可选（#159）：游玩屏挂没挂触屏层。mania 在竖屏单舞台时据此把列宽改成铺满屏宽（`modes/mania/touchLayout.ts`）；taiko 据此挂底部触屏鼓区（`attachInput` 之前调）；不实现就是版式与输入方式无关。 */
+  setTouchLayout?(enabled: boolean): void
   dispose(): void
 }

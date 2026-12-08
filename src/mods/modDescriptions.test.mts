@@ -55,6 +55,8 @@ const OFFICIAL: Readonly<Record<string, { readonly en: string; readonly source: 
   'catch:HD': { en: 'Play with fading fruits.', source: 'osu.Game.Rulesets.Catch/Mods/CatchModHidden.cs:18' },
   'catch:MR': { en: 'Fruits are flipped horizontally.', source: 'osu.Game.Rulesets.Catch/Mods/CatchModMirror.cs:18' },
   'catch:RX': { en: 'Use the mouse to control the catcher.', source: 'osu.Game.Rulesets.Catch/Mods/CatchModRelax.cs:22' },
+  // #158：tag 2026.1204.0-tachyon（不在 pinned-b11b274d 里），手抄。
+  'catch:RF': { en: 'The fruit has gone bad... dodge it!', source: 'osu.Game.Rulesets.Catch/Mods/CatchModRottenFruits.cs:25' },
   'mania:EZ': { en: 'More forgiving HP drain, less accuracy required, and extra lives!', source: 'osu.Game.Rulesets.Mania/Mods/ManiaModEasy.cs:14' },
   'mania:HD': { en: 'Keys fade out before you hit them!', source: 'osu.Game.Rulesets.Mania/Mods/ManiaModHidden.cs:32' },
   'mania:MR': { en: 'Notes are flipped horizontally.', source: 'osu.Game.Rulesets.Mania/Mods/ManiaModMirror.cs:16' },

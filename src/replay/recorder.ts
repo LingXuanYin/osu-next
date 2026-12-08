@@ -3,7 +3,7 @@
 // **接线点是 ruleset 实例本身,不是某一条具体的输入管线**（见 `patch.ts` 头注释的完整论证）——
 // 本文件只负责"攒帧"这一半,不关心帧是从哪条管线来的。
 
-import type { RulesetId } from '../beatmap/types.ts'
+import { modRulesetOf, type PlayModeId } from '../modes/playMode.ts'
 import type { Replay, ReplayFrame } from './types.ts'
 import { REPLAY_FORMAT_VERSION } from './types.ts'
 import { serializeSelectedModSettings, type SelectedModSettings } from '../mods/modSettings.ts'
@@ -29,9 +29,10 @@ export interface ReplayRecorder {
 
 /** 22i：`modSettings` 是这一局 mod 的设置值。回放只写非默认值（官方 `APIMod` 的序列化，`modSettings.ts` 的 `serializeSelectedModSettings`），
  *  全默认时不写这个字段（第一阶段中途裁定 2）。 */
-export function createReplayRecorder(mode: RulesetId, mods: readonly string[], modSettings: SelectedModSettings = {}): ReplayRecorder {
+export function createReplayRecorder(mode: PlayModeId, mods: readonly string[], modSettings: SelectedModSettings = {}, converterVersion?: number): ReplayRecorder {
   const frames: ReplayFrame[] = []
-  const wire = serializeSelectedModSettings(mode, mods, modSettings)
+  // #160：街机模式的 mod 设置按宿主（osu）的规则序列化。
+  const wire = serializeSelectedModSettings(modRulesetOf(mode), mods, modSettings)
   return {
     record(action: unknown): void {
       frames.push({ timeMs: timeMsOf(action), action })
@@ -48,6 +49,7 @@ export function createReplayRecorder(mode: RulesetId, mods: readonly string[], m
         mode,
         mods: mods.slice(),
         ...(Object.keys(wire).length === 0 ? {} : { modSettings: wire }),
+        ...(converterVersion === undefined ? {} : { converterVersion }),
         frames: sorted,
       }
     },

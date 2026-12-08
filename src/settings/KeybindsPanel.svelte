@@ -366,7 +366,7 @@
 
   <ul class="action-list">
     {#each visibleActionIds as actionId (actionId)}
-      <li class="action-row" data-testid="keybinds-action-row" data-action={actionId}>
+      <li class="action-row" data-testid="keybinds-action-row" data-action={actionId} data-block-alt-scroll-volume>
         <span class="action-name">{actionDescription(actionId)}</span>
         <div class="slots">
           {#each bindings.get(actionId) ?? [] as slot, slotIndex (slotIndex)}

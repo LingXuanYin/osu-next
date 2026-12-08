@@ -247,6 +247,20 @@ export class OsuAccount {
     return buildAuthorizeUrl(this.#clientId, this.#deps.origin, state)
   }
 
+  /** #199 弹窗登录：发起时存下、正在等的 `state`（读，不消耗）。主窗口收到弹窗回传的结果时拿它校验（`oauthPopup.ts`）；没有在等的为 null。 */
+  pendingState(): string | null {
+    return this.#deps.session.getItem(STATE_SESSION_KEY)
+  }
+
+  /**
+   * #199 弹窗登录：弹窗把回调 fragment 交回来之后，走与整页回来同一套流程（`state` 一次即删 → 换令牌 → 取资料）。
+   * 调用方（`oauthPopup.ts`）已经确认 `state` 对得上；这里仍会再校验一次。授权站点回 error（玩家点了取消）按 `denied` 提示，界面上是「已取消」。
+   */
+  async completeFromRelay(fragment: CallbackFragment): Promise<void> {
+    await this.#started
+    await this.#completeSignIn(fragment)
+  }
+
   async #completeSignIn(fragment: CallbackFragment): Promise<void> {
     const expected = this.#deps.session.getItem(STATE_SESSION_KEY)
     this.#deps.session.removeItem(STATE_SESSION_KEY)

@@ -100,6 +100,20 @@ test('规则表：本仓目录里没有 SettingSource 的 mod 没有设置项（
   assert.deepEqual(settingRulesFor('osu', 'CO'), [], 'CO 只在 mania')
 })
 
+test('规则表（#158）：osu 的 RX 有 Perfect timing（布尔、默认关，OsuModRelax.cs:25-26，tag 2026.1204.0-tachyon）；taiko、catch 的 RX 没有设置', () => {
+  assert.deepEqual(settingRulesFor('osu', 'RX'), [settingOf('osu', 'RX', 'perfect_timing')])
+  const rule = settingOf('osu', 'RX', 'perfect_timing')
+  assert.equal(rule.kind, 'bool')
+  assert.equal(rule.default, false)
+  assert.equal(rule.label, 'Perfect timing')
+  for (const mode of ['taiko', 'catch'] as const) assert.deepEqual(settingRulesFor(mode, 'RX'), [], `${mode}/RX`)
+  // APIMod 只写非默认值（APIMod.cs:36-47）：关着时线上为空，打开时写 perfect_timing: true，读回相同。
+  assert.deepEqual(serializeModSettings('osu', 'RX', defaultModSettings('osu', 'RX')), {})
+  const on = setModSetting('osu', 'RX', defaultModSettings('osu', 'RX'), 'perfect_timing', true)
+  assert.deepEqual(serializeModSettings('osu', 'RX', on), { perfect_timing: true })
+  assert.deepEqual(deserializeModSettings('osu', 'RX', { perfect_timing: true }), on)
+})
+
 // ---- 默认值与域 ---------------------------------------------------------------------------------
 
 test('规则表：SD / PF 的四项设置：布尔，默认值照官方钉住（这里不从规则表读；表里改错了这里要红）', () => {

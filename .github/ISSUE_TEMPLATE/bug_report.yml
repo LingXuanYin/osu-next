@@ -20,7 +20,7 @@ body:
       label: Steps to reproduce
       description: Exact steps to trigger the issue.
       placeholder: |
-        1. Open su!webo and import a beatmap
+        1. Open osu!next and import a beatmap
         2. Select osu!standard with DT enabled
         3. Start gameplay and ...
     validations:

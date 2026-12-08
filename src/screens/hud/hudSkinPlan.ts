@@ -9,9 +9,12 @@
 //
 // 本模块只做决定，不碰 DOM、不碰皮肤文件：皮肤用最小接口注入（`ComposedSkin` 结构上满足）。
 
-import { anchorFractions, hudComponentOfType, layoutDrawables, type HudFamily, type HudRole, type SerialisedDrawable, type SkinLayoutInfo, type SkinnableContainer } from '../../skin/layout/skinLayoutInfo.ts'
+import { anchorFractions, hitErrorMeterKind, hudComponentOfType, layoutDrawables, type HitErrorMeterKind, type HudFamily, type HudRole, type SerialisedDrawable, type SkinLayoutInfo, type SkinnableContainer } from '../../skin/layout/skinLayoutInfo.ts'
 import type { LegacyFontKind } from '../../skin/legacyFont.ts'
-import type { HudMode, Placement } from './hudLayout.ts'
+import { CATCH_COLOUR_METER, colourMeterSettings, type ColourMeterSettings } from './colourHitErrorMeterModel.ts'
+import { flowKeyCounterSettings, type FlowKeyCounterSettings } from './flowKeyCounterModel.ts'
+import { PLACEMENTS, type HudMode, type Placement } from './hudLayout.ts'
+import type { KeyCounterStyle } from '../../settings/schema.ts'
 
 export interface HudSkinPlanLayer {
   getTextureUrl(name: string): string | null
@@ -37,6 +40,20 @@ export interface HudComponentPlan {
   readonly placement: Placement | null
 }
 
+/** 一份判定误差条：种类、位置；彩色方块条另有它的三项设置。 */
+export interface HitErrorPlan {
+  readonly kind: HitErrorMeterKind
+  readonly placement: Placement
+  /** 只有 `colour` 有。 */
+  readonly colour?: ColourMeterSettings
+}
+
+/** #158：一份 Flow 按键计数器（布局 JSON 的 `FlowKeyCounterDisplay` 条目）。 */
+export interface FlowKeyCounterPlan {
+  readonly placement: Placement
+  readonly settings: FlowKeyCounterSettings
+}
+
 export interface HudSkinPlan<L extends HudSkinPlanLayer = HudSkinPlanLayer> {
   readonly health: HudComponentPlan
   readonly score: HudComponentPlan
@@ -52,11 +69,20 @@ export interface HudSkinPlan<L extends HudSkinPlanLayer = HudSkinPlanLayer> {
    * 位置只在布局 JSON 给了时有值，其余由 `ArgonHud` 按官方公式（旧版取准确率的绘制盒）算。
    */
   readonly songProgress: HudComponentPlan
-  /** 判定误差条的位置清单（布局 JSON 里每个 `BarHitErrorMeter` 一份，含 `Rotation`）；null = 这一套布局的默认（Argon 左右两份、旧版一份旋转 −90°）。 */
-  readonly hitErrors: readonly Placement[] | null
+  /**
+   * 判定误差条的清单（#10 A7、A15）。布局 JSON 里有误差条条目时，每个条目一份（种类照类型名、位置照条目、彩色方块条的设置照 `Settings`）；
+   * 没有时是这一套布局的默认（`defaultHitErrors`）：官方 12df2e4 起误差条住在各玩法的 HUD 容器里，按玩法与整套布局各不相同。
+   */
+  readonly hitErrors: readonly HitErrorPlan[]
+  /**
+   * #158：Flow 按键计数器（官方 `FlowKeyCounterDisplay`，b1419e36）。官方没有放进任何默认布局，玩家在皮肤编辑器里加进 HUD、存在皮肤的布局 JSON 里；
+   * 本仓没有皮肤编辑器，布局 JSON 里每个条目一份（与原有按键计数器并存，不占用它的条目）；没有条目为空。
+   * 登记的偏离（#158，官方入口是皮肤编辑器的组件列表、`FlowKeyCounterDisplay.cs:14-58`）：本仓用设置「按键计数器样式」代替（`defaultKeyCounterKind`，见 `PRODUCT.md`）。
+   */
+  readonly flowKeyCounters: readonly FlowKeyCounterPlan[]
   /**
    * 主 HUD 用旧版皮肤的默认容器（`LegacySkin.cs:426-470`，整套替换，不与 Argon 件混摆）：五件里至少有一件取皮肤位图。
-   * 此时歌曲进度是旧版圆圈、误差条是一份旋转 −90° 的、排行榜换到旧版的位置；Argon 的进度条与左右两份误差条不出现。
+   * 此时歌曲进度是旧版圆圈、误差条是旧版那一份（`defaultHitErrors`）、排行榜换到旧版的位置；Argon 的进度条与左右两份误差条不出现。
    */
   readonly legacyLayout: boolean
   /** 玩法自己的旧版容器是否被提供（官方各玩法变换器的 `IsProvidingLegacyResources`）：连击字体，或该玩法的标志贴图。 */
@@ -93,16 +119,48 @@ function firstHudLayout(layers: readonly HudSkinPlanLayer[]): SkinLayoutInfo | n
 }
 
 /** 布局里某一件的全部条目（玩法条目先于全局条目：连击迁移之后住在玩法条目里，`Skin.cs:319-324`）。 */
-function layoutEntries(layout: SkinLayoutInfo | null, mode: HudMode, role: HudRole): { family: HudFamily; placement: Placement }[] {
-  const found: { family: HudFamily; placement: Placement }[] = []
+function layoutEntries(layout: SkinLayoutInfo | null, mode: HudMode, role: HudRole): { family: HudFamily; placement: Placement; entry: SerialisedDrawable }[] {
+  const found: { family: HudFamily; placement: Placement; entry: SerialisedDrawable }[] = []
   if (layout === null) return found
   for (const key of [RULESET_SHORT_NAMES[mode], null]) {
     for (const d of layoutDrawables(layout, key) ?? []) {
       const component = hudComponentOfType(d.type)
-      if (component?.role === role) found.push({ family: component.family, placement: toPlacement(d) })
+      if (component?.role === role) found.push({ family: component.family, placement: toPlacement(d), entry: d })
     }
   }
   return found
+}
+
+/** 布局 JSON 的一个误差条条目 → 一份误差条。 */
+export function hitErrorPlanOf(entry: SerialisedDrawable): HitErrorPlan | null {
+  const kind = hitErrorMeterKind(entry.type)
+  if (kind === null) return null
+  const placement = toPlacement(entry)
+  return kind === 'colour' ? { kind, placement, colour: colourMeterSettings(entry.settings) } : { kind, placement }
+}
+
+/**
+ * 没有布局 JSON 时的默认误差条（官方 12df2e4 之后，各玩法的 HUD 容器，`2026.1204.0-tachyon`）：
+ *   - 内置外观（Argon；官方 Triangles 同位置）：左中线一份、右中线一份并镜像（`ArgonSkin.cs:139-151`、`TaikoArgonSkinTransformer.cs:57-69`、`ManiaArgonSkinTransformer.cs:62-74`）。
+ *     osu / taiko / mania 是竖条 `BarHitErrorMeter`；catch 是彩色方块条（28 块、间距 1.25、方形，`CatchArgonSkinTransformer.cs:51-69`、`CatchTrianglesSkinTransformer.cs`）——
+ *     catch 的物件没有判定窗，竖条在 catch 上窗恒为 0、什么也不显示；
+ *   - 旧版整套布局：osu / taiko / mania 一份旧版横条，底部居中（`LegacySkin.cs:425-429`、`OsuLegacySkinTransformer.cs:109-113`、`TaikoLegacySkinTransformer.cs:85-89`、
+ *     `ManiaLegacySkinTransformer.cs:128-132`）；catch 一份彩色方块条，BottomCentre / CentreLeft、旋转 −90°、缩放 1.7（`CatchLegacySkinTransformer.cs:78-87`）。
+ */
+export function defaultHitErrors(mode: HudMode, legacyLayout: boolean): HitErrorPlan[] {
+  if (legacyLayout) {
+    return mode === 'catch' ? [{ kind: 'colour', placement: PLACEMENTS.colourHitErrorLegacy, colour: CATCH_COLOUR_METER }] : [{ kind: 'legacyBar', placement: PLACEMENTS.legacyBarHitError }]
+  }
+  if (mode === 'catch') {
+    return [
+      { kind: 'colour', placement: PLACEMENTS.hitErrorLeft, colour: CATCH_COLOUR_METER },
+      { kind: 'colour', placement: PLACEMENTS.hitErrorRight, colour: CATCH_COLOUR_METER },
+    ]
+  }
+  return [
+    { kind: 'bar', placement: PLACEMENTS.hitErrorLeft },
+    { kind: 'bar', placement: PLACEMENTS.hitErrorRight },
+  ]
 }
 
 function layoutEntry(layout: SkinLayoutInfo | null, mode: HudMode, role: HudRole): { family: HudFamily; placement: Placement } | null {
@@ -147,6 +205,9 @@ export function planHudSkin<L extends HudSkinPlanLayer>(skin: HudSkinPlanSource<
   const progressEntry = layoutEntry(layout, mode, 'songProgress')
   const songProgress: HudComponentPlan = progressEntry === null ? { family: legacyLayout ? 'legacy' : 'builtin', visible: true, placement: null } : { family: progressEntry.family, visible: true, placement: progressEntry.placement }
   const hitEntries = layoutEntries(layout, mode, 'hitError')
+    .map((e) => hitErrorPlanOf(e.entry))
+    .filter((p): p is HitErrorPlan => p !== null)
+  const flowKeyCounters = layoutEntries(layout, mode, 'flowKeyCounter').map((e) => ({ placement: e.placement, settings: flowKeyCounterSettings(e.entry.settings) }))
 
   return {
     health,
@@ -157,8 +218,20 @@ export function planHudSkin<L extends HudSkinPlanLayer>(skin: HudSkinPlanSource<
     healthLayer: health.family === 'legacy' ? healthLayer : null,
     argonDecor: health.family === 'builtin' && score.family === 'builtin' && accuracy.family === 'builtin',
     songProgress,
-    hitErrors: hitEntries.length > 0 ? hitEntries.map((e) => e.placement) : null,
+    hitErrors: hitEntries.length > 0 ? hitEntries : defaultHitErrors(mode, legacyLayout),
+    flowKeyCounters,
     legacyLayout,
     rulesetProvided,
   }
+}
+
+/**
+ * #158：默认位置（`plan.keyCounter`）上的那一份按键计数器画哪种。官方默认 HUD 只有经典那一种，Flow 由玩家在皮肤编辑器里加（`FlowKeyCounterDisplay.cs:14-58`）；
+ * 本仓没有皮肤编辑器，用设置「按键计数器样式」代替（登记的偏离，`PRODUCT.md`）：选 Flow 时默认位置换成 Flow 版，位置照官方默认按键计数器（`PLACEMENTS.keyCounter`，`ArgonSkin.cs:239-241`）。
+ * 导入皮肤的布局 JSON 写明了计数器（经典计数器的条目，或 Flow 计数器的条目）时以皮肤为准：默认位置照旧画经典那一份（或它的条目），Flow 由条目画（`flowKeyCounters`）。
+ * 没有布局 JSON 的旧版皮肤只是给了经典计数器的贴图，不算写明了类型，照设置。
+ */
+export function defaultKeyCounterKind(plan: Pick<HudSkinPlan, 'keyCounter' | 'flowKeyCounters'>, style: KeyCounterStyle): KeyCounterStyle {
+  if (plan.keyCounter.placement !== null || plan.flowKeyCounters.length > 0) return 'classic'
+  return style
 }

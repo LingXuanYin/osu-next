@@ -161,3 +161,37 @@ test('encodeReplay 拒绝 modSettings 里的非有限数（与 frames 同一道�
   const bad: Replay = { ...sampleWithSettings(), modSettings: { DT: { speed_change: Number.NaN } } }
   assert.throws(() => encodeReplay(bad), /finite number/)
 })
+
+// #160：街机模式的回放。
+
+test('#160 街机 id 与 converterVersion 往返不变', () => {
+  for (const mode of ['trace', 'dash', 'scanline', 'bounce'] as const) {
+    const replay: Replay = {
+      formatVersion: REPLAY_FORMAT_VERSION,
+      mode,
+      mods: ['EZ'],
+      converterVersion: 3,
+      frames: [
+        { timeMs: 1000, action: { kind: 'press', action: 'tap', timeMs: 1000, source: 0 } },
+        { timeMs: 1040, action: { kind: 'release', action: 'tap', timeMs: 1040, source: 0 } },
+      ],
+    }
+    assert.deepEqual(decodeReplay(encodeReplay(replay)), replay, mode)
+  }
+})
+
+test('#160 官方模式的回放解码后没有 converterVersion 键（往返 deepEqual 照旧成立）', () => {
+  const decoded = decodeReplay(encodeReplay(sampleReplay()))
+  assert.equal('converterVersion' in decoded, false)
+})
+
+test('#160 非法模式 id 与非整数 converterVersion 被拒绝', () => {
+  for (const mode of ['arcade', 'Trace', 'toString', 4, null]) {
+    const text = JSON.stringify({ formatVersion: REPLAY_FORMAT_VERSION, mode, mods: [], frames: [] })
+    assert.throws(() => decodeReplay(text), /invalid mode/, String(mode))
+  }
+  for (const converterVersion of ['1', 1.5, null]) {
+    const text = JSON.stringify({ formatVersion: REPLAY_FORMAT_VERSION, mode: 'trace', mods: [], converterVersion, frames: [] })
+    assert.throws(() => decodeReplay(text), /converterVersion/, String(converterVersion))
+  }
+})

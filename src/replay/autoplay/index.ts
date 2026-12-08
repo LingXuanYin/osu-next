@@ -5,7 +5,8 @@
 // replay/`）唯一需要向下转型成具体 `ModeRuleset` 子类型的地方。`ruleset` 参数类型仍然是
 // `ModeRuleset` 接口，向下转型只发生在这个函数内部，调用方不需要也不应该知道。
 
-import type { RulesetId } from '../../beatmap/types.ts'
+import { isArcadeMode, type PlayModeId } from '../../modes/playMode.ts'
+import { arcadeAutoplayFrames } from '../../arcade/registry.ts'
 import type { ModeRuleset } from '../../modes/types.ts'
 import type { OsuRuleset } from '../../modes/osu/OsuRuleset.ts'
 import type { TaikoRuleset } from '../../modes/taiko/TaikoRuleset.ts'
@@ -21,7 +22,9 @@ import type { ReplayFrame } from '../types.ts'
  *  `createModeRuleset(mode)` 的产出配对，调用方（`Gameplay.svelte`）本来就是这么用的
  *  （先 `createModeRuleset(mode)` 再 `loadBeatmap()`），这里不重复校验运行期类型。
  *  `rateAt`：谱面时刻上的 mod 速率（不含用户倍速），不传就是 1。官方只有 osu! 的生成器读它（`OsuAutoGeneratorBase.cs:58-73`），这里也只交给 osu!。 */
-export function generateAutoplayFrames(mode: RulesetId, ruleset: ModeRuleset, rateAt: (trackTimeMs: number) => number = () => 1): ReplayFrame[] {
+export function generateAutoplayFrames(mode: PlayModeId, ruleset: ModeRuleset, rateAt: (trackTimeMs: number) => number = () => 1): ReplayFrame[] {
+  // #160：街机模式先分派给街机注册表；官方模式照旧走下面的穷举。
+  if (isArcadeMode(mode)) return arcadeAutoplayFrames(mode, ruleset)
   switch (mode) {
     case 'osu':
       return generateOsuAutoplayFrames(ruleset as OsuRuleset, rateAt)

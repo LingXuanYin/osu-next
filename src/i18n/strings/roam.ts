@@ -178,6 +178,14 @@ export const RoamStrings = {
   lnHeavy: msg('roam.stage.ln_heavy', 'LN heavy ≥ 20%'),
   lnLight: msg('roam.stage.ln_light', 'Few LNs ≤ 30%'),
   any: msg('roam.stage.any', 'Any'),
+  /** #199 调谐抽屉：谱面来源（在线 / 在线加本地 / 仅本地），每一档下面一行说明。 */
+  source: msg('roam.stage.source', 'Beatmap source'),
+  sourceOnline: msg('roam.stage.source_online', 'Online'),
+  sourceMixed: msg('roam.stage.source_mixed', 'Online + local'),
+  sourceLocal: msg('roam.stage.source_local', 'Local only'),
+  sourceOnlineHint: msg('roam.stage.source_online_hint', 'Beatmaps from the mirrors. Ones already in your library go to the back.'),
+  sourceMixedHint: msg('roam.stage.source_mixed_hint', 'Mirror results plus your library. Library beatmaps play right away, no download.'),
+  sourceLocalHint: msg('roam.stage.source_local_hint', 'Only beatmaps in your library, with no network requests. Beatmaps never submitted online are left out.'),
   duration: msg('roam.stage.duration', 'Song length'),
   durationShort: msg('roam.stage.duration_short', 'Short'),
   durationMid: msg('roam.stage.duration_mid', '2–4 min'),
@@ -198,6 +206,8 @@ export const RoamStrings = {
   /** #133：搜索走 osu! 官方（经本站中转）时的版本。`{search}` 取谱面列表的 `listing.search_official_*` 三种写法之一，`{mirrors}` 是下载会用到的镜像。 */
   stageNoticeOfficial: msg('roam.stage.notice_official', "Search: {search}, through this site's relay. Beatmaps download from {mirrors}, unofficial third-party mirrors not run by osu! or ppy that see your IP address."),
   historyReplay: msg('roam.stage.history_replay', 'Play again'),
+  /** #199：本地曲库来的卡在元信息行状态位置的标签（本地没有在线状态）。 */
+  stageLocalStatus: msg('roam.stage.local_status', 'Local'),
   modsTitle: msg('roam.stage.mods_title', 'Mods'),
   modsNote: msg('roam.stage.mods_note', 'The same mods as song select; customisation and presets live there.'),
 }

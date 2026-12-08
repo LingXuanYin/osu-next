@@ -38,7 +38,7 @@
   import { audioManager } from '../audio/AudioManager.ts'
   import { uiSounds } from '../audio/ui/uiSounds.ts'
   import type { RulesetId } from '../beatmap/types.ts'
-  import { globalRuleset, RULESET_IDS, setGlobalRuleset } from '../modes/globalRuleset.ts'
+  import { globalRuleset, RULESET_IDS } from '../modes/globalRuleset.ts'
   import RulesetIcon from '../screens/RulesetIcon.svelte'
   import { RULESET_DESCRIPTION, rulesetHotkey, rulesetLineLeftPx } from './rulesetSelector.ts'
   import { screenUnits } from '../design/screenUnits.ts'
@@ -56,6 +56,19 @@
   import OsuAvatar from './OsuAvatar.svelte'
   import { osuAccount, startOsuAccount } from '../online/appAccount.ts'
   import { CHANNEL_CAPS } from '../channel/platform.ts'
+  import { phoneLayout, touchTargets } from './phoneLayout.ts'
+  // #160: the arcade group after the official modes (design section 8), and the collapsed mode menu on phone portrait.
+  import PlayModeIcon from '../arcade/shell/PlayModeIcon.svelte'
+  import { globalArcadeMode, playMode, selectArcadeMode, selectOfficialRuleset, selectPlayMode } from '../arcade/shell/playModeStore.ts'
+  import { playModeLabel } from '../arcade/shell/playModeLabel.ts'
+  import { availableArcadeModes } from '../arcade/registry.ts'
+  import { isArcadeMode, type PlayModeId } from '../modes/playMode.ts'
+  import type { ArcadeModeId } from '../arcade/core/types.ts'
+  import { ArcadeStrings } from '../i18n/strings/arcade.ts'
+  // #192: phone shell. The mode picker is a bottom sheet (other screens open it through `openModeMenu()`); one-tap browser fullscreen.
+  import BottomSheet from './mobile/BottomSheet.svelte'
+  import { fullscreenButtonMode, isFullscreen, subscribeFullscreenChange, toggleFullscreen, type FullscreenButtonMode } from '../platform/screenControls.ts'
+  import { pushInfo } from './notifications.ts'
 
   interface Props {
     /** 工具栏收起（滑出视口顶边）。由 `App.svelte` 按官方显隐规则算（`toolbarVisibility.ts` 加游玩、intro 等）。 */
@@ -205,6 +218,80 @@
     if (rulesetLineEl) untrack(() => moveRulesetLine(mode, true))
   })
 
+  // #160: arcade group (design section 8). Shipped modes only, in switcher order; its own line, positioned like the official one.
+  // While an arcade mode is active the official line fades out and the arcade line shows; the official line keeps its position
+  // (`globalRuleset` stays the official ruleset underneath), so coming back is one fade.
+  const arcadeIds: readonly ArcadeModeId[] = availableArcadeModes()
+  const arcadeActive = $derived(isArcadeMode($playMode))
+  let arcadeLineEl: HTMLElement | null = $state(null)
+  let arcadeLineShownAt: ArcadeModeId | null = null
+
+  function moveArcadeLine(mode: ArcadeModeId | null, animate: boolean): void {
+    if (!arcadeLineEl || mode === null) return
+    const s1 = screenUnits(window.innerWidth, window.innerHeight).s1
+    const to = `${rulesetLineLeftPx(arcadeIds.indexOf(mode), s1)}px 0`
+    // Slides only between two arcade modes; appearing from the official group is a fade in place.
+    if (animate && arcadeLineShownAt !== null) void tweenTo(arcadeLineEl, 'translate', to, 500, outElasticQuarter)
+    else setProp(arcadeLineEl, 'translate', to)
+    arcadeLineShownAt = mode
+  }
+
+  $effect(() => {
+    const mode = $globalArcadeMode
+    const el = arcadeLineEl
+    untrack(() => {
+      if (mode === null) arcadeLineShownAt = null
+      else if (el) moveArcadeLine(mode, true)
+    })
+  })
+
+  // #160: phone portrait has no room for every mode button, so the mode area collapses into one button with the current mode.
+  // #192: on phone portrait that button is a pill (icon + short name) and opens a bottom sheet with both groups (every row at least
+  // 44 px tall). Other places (the portrait main menu's mode pill) open the same sheet through `openModeMenu()`.
+  const modesCollapsed = $derived($phoneLayout === 'portrait')
+  let modeMenuOpen = $state(false)
+  $effect(() => {
+    if (rulesetDisabled || blocked) untrack(() => (modeMenuOpen = false))
+  })
+  function pickFromModeMenu(mode: PlayModeId): void {
+    selectPlayMode(mode)
+    modeMenuOpen = false
+  }
+
+  // ---- #192: one-tap browser fullscreen (touch only; hidden on desktop and when the page already runs as an installed app) ----
+  // `fullscreenTick` re-reads the document after a fullscreen change or a resize (rotating into fullscreen on some phones).
+  let fullscreenTick = $state(0)
+  const fullscreenMode: FullscreenButtonMode = $derived.by(() => {
+    void fullscreenTick
+    if (typeof document === 'undefined') return 'hidden'
+    return fullscreenButtonMode($touchTargets, document, {
+      matchMedia: typeof matchMedia === 'function' ? (q) => matchMedia(q) : undefined,
+      navigatorStandalone: (navigator as Navigator & { standalone?: boolean }).standalone,
+    })
+  })
+  const fullscreenOn = $derived.by(() => {
+    void fullscreenTick
+    return typeof document !== 'undefined' && isFullscreen(document)
+  })
+  onMount(() => {
+    const bump = (): void => void fullscreenTick++
+    const unsub = subscribeFullscreenChange(document, bump)
+    window.addEventListener('resize', bump)
+    return () => {
+      unsub()
+      window.removeEventListener('resize', bump)
+    }
+  })
+  async function onFullscreenButton(): Promise<void> {
+    if (fullscreenMode === 'guide') {
+      pushInfo(t(ShellStrings.toolbarFullscreenGuide))
+      return
+    }
+    const result = await toggleFullscreen(document)
+    if (result === 'unavailable' || result === 'denied') pushInfo(t(ShellStrings.toolbarFullscreenGuide))
+    fullscreenTick++
+  }
+
   onMount(() => {
     const unsubSound = subscribeRulesetSwitchSound(() => {
       uiSounds.play({ sample: 'rulesetSwitch', tag: 'ruleset-switch' })
@@ -217,9 +304,12 @@
       const hit = rulesetHotkey(e.code, { altKey: e.altKey, altGraph: e.getModifierState('AltGraph'), composing: e.isComposing })
       if (hit === null) return
       e.preventDefault()
-      if (hit.mode !== null) setGlobalRuleset(hit.mode)
+      if (hit.mode !== null) selectPlayMode(hit.mode) // #160: Ctrl+5-8 reach the arcade group
     }
-    const handleRulesetResize = (): void => moveRulesetLine($globalRuleset, false)
+    const handleRulesetResize = (): void => {
+      moveRulesetLine($globalRuleset, false)
+      moveArcadeLine($globalArcadeMode, false)
+    }
     window.addEventListener('keydown', handleRulesetHotkey)
     window.addEventListener('resize', handleRulesetResize)
     return () => {
@@ -442,6 +532,17 @@
     setListingOpen(true)
   }
 
+  /**
+   * #192：从外面打开模式选择器（竖屏主菜单的模式胶囊），打开后与点工具栏里的模式按钮完全一样：同一个 Bottom Sheet、同一份状态
+   * （`aria-expanded`、选中一行即关、×／遮罩／下滑／Esc 关）。模式按钮不可用时（`rulesetDisabled`）或工具栏被挡住时（`blocked`）什么都不做；
+   * 已经开着时保持开着。返回是否开着。
+   */
+  export function openModeMenu(): boolean {
+    if (rulesetDisabled || blocked) return false
+    modeMenuOpen = true
+    return true
+  }
+
   /** Alt+Home（A-11）：等于点一下「主菜单」（`ToolbarHomeButton.cs:16`）。 */
   export function triggerHome(): void {
     flash(buttonByTestId('toolbar-home'))
@@ -621,6 +722,8 @@
   class="toolbar"
   data-testid="toolbar"
   data-shown={!hidden}
+  data-phone-layout={$phoneLayout ?? undefined}
+  data-touch={$touchTargets ? '' : undefined}
   bind:this={toolbarEl}
   inert={hidden}
   style="translate: 0 -100%; opacity: 0; visibility: hidden"
@@ -630,7 +733,7 @@
   <div class="toolbar-inner">
     <!-- 44（H 表工具栏行）：官方 `ToolbarButton : OsuClickableContainer` 默认挂 `HoverClickSounds`（`OsuClickableContainer.cs:31,59`）。 -->
     <div class="toolbar-group" data-testid="toolbar-left">
-      <div class="toolbar-item">
+      <div class="toolbar-item item-settings">
         <button
           type="button"
           class="toolbar-btn icon-btn"
@@ -650,7 +753,7 @@
         >
         {@render tooltip('toolbar-tooltip-settings', t(ShellStrings.toolbarSettingsTooltip), t(ShellStrings.toolbarSettingsTooltipSub), settingsKeys, false)}
       </div>
-      <div class="toolbar-item">
+      <div class="toolbar-item item-home">
         <button
           type="button"
           class="toolbar-btn icon-btn"
@@ -686,17 +789,17 @@
           <button
             type="button"
             class="toolbar-btn ruleset-btn"
-            class:is-active={$globalRuleset === mode}
+            class:is-active={$playMode === mode}
             onclick={(e) => {
               flash(e.currentTarget)
-              setGlobalRuleset(mode)
+              selectOfficialRuleset(mode)
             }}
             onmousedown={(e) => e.preventDefault()}
             onpointerenter={hoverIn}
             onpointerleave={hoverOut}
             use:hoverSounds={{ enabled: !rulesetDisabled, tag: 'toolbar-ruleset' }}
             tabindex="-1"
-            aria-pressed={$globalRuleset === mode}
+            aria-pressed={$playMode === mode}
             aria-describedby="toolbar-tooltip-ruleset-{mode}"
             disabled={rulesetDisabled}
             data-testid="toolbar-ruleset-{mode}"
@@ -712,7 +815,76 @@
           )}
         </div>
       {/each}
-      <span class="ruleset-line" bind:this={rulesetLineEl} aria-hidden="true"></span>
+      <span class="ruleset-line" class:is-faded={arcadeActive} bind:this={rulesetLineEl} aria-hidden="true"></span>
+    </div>
+
+    <!-- #160: arcade group after the official modes, with a divider and its own line (design section 8). Same button look and
+         behaviour as the official buttons (hover sound only, no focus kept, not in the Tab order); shipped modes only. -->
+    {#if arcadeIds.length > 0}
+      <span class="mode-group-divider" aria-hidden="true"></span>
+      <div
+        class="toolbar-group ruleset-selector arcade-selector"
+        class:is-disabled={rulesetDisabled}
+        data-testid="toolbar-arcade"
+        role="group"
+        aria-label={t(ArcadeStrings.groupLabel)}
+      >
+        {#each arcadeIds as mode (mode)}
+          <div class="toolbar-item">
+            <button
+              type="button"
+              class="toolbar-btn ruleset-btn"
+              class:is-active={$playMode === mode}
+              onclick={(e) => {
+                flash(e.currentTarget)
+                selectArcadeMode(mode)
+              }}
+              onmousedown={(e) => e.preventDefault()}
+              onpointerenter={hoverIn}
+              onpointerleave={hoverOut}
+              use:hoverSounds={{ enabled: !rulesetDisabled, tag: 'toolbar-ruleset' }}
+              tabindex="-1"
+              aria-pressed={$playMode === mode}
+              aria-describedby="toolbar-tooltip-ruleset-{mode}"
+              disabled={rulesetDisabled}
+              data-testid="toolbar-ruleset-{mode}"
+              data-mode={mode}
+              >{@render layers(false, false)}<span class="ruleset-icon-wrap"><PlayModeIcon {mode} /></span></button
+            >
+            {@render tooltip(`toolbar-tooltip-ruleset-${mode}`, playModeLabel(mode), t(ArcadeStrings.tooltipSub), [], false)}
+          </div>
+        {/each}
+        <span class="ruleset-line" class:is-faded={!arcadeActive} bind:this={arcadeLineEl} aria-hidden="true"></span>
+      </div>
+    {/if}
+
+    <!-- #160: phone portrait collapses both groups into this one button. #192: a pill with the current mode's icon and a down caret;
+         it opens the mode sheet (both groups). No visible name: beside the other 44 px buttons a 360-412 px wide portrait bar
+         leaves too little room for the names (up to "osu!mania" or seven kana), which got clipped to a letter or two. The
+         accessible name carries the mode; the portrait main menu's mode pill and the sheet show it in full. -->
+    <div class="toolbar-item mode-menu-item">
+      <button
+        type="button"
+        class="toolbar-btn ruleset-btn mode-menu-btn"
+        class:is-disabled={rulesetDisabled}
+        onclick={(e) => {
+          flash(e.currentTarget)
+          // Opened by a tap or a click: do not keep focus on the pill. The sheet hands focus back to whatever was focused when it
+          // opened, and a focused pill would turn the next Enter (Ctrl+Enter = autoplay on song select) into "open the sheet again".
+          // Opened from the keyboard (detail 0) the focus stays, so it comes back here for keyboard users.
+          if (e.detail > 0) e.currentTarget.blur()
+          modeMenuOpen = !modeMenuOpen
+        }}
+        use:hoverSounds={{ enabled: !rulesetDisabled, tag: 'toolbar-ruleset' }}
+        aria-label={t(ArcadeStrings.modeMenuButton, { mode: playModeLabel($playMode) })}
+        aria-haspopup="dialog"
+        aria-expanded={modeMenuOpen}
+        disabled={rulesetDisabled}
+        data-testid="toolbar-mode-menu"
+        data-mode={$playMode}
+        ><span class="mode-pill-face" aria-hidden="true"></span><span class="ruleset-icon-wrap"><PlayModeIcon mode={$playMode} /></span><svg
+          class="mode-pill-caret" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1 L5 5 L9 1" /></svg></button
+      >
     </div>
 
     <div class="toolbar-spacer"></div>
@@ -720,7 +892,7 @@
     <div class="toolbar-group" data-testid="toolbar-right">
       <!-- 小红书小工具版：谱面列表要联网（镜像站），不出现。 -->
       {#if CHANNEL_CAPS.beatmapListing}
-      <div class="toolbar-item">
+      <div class="toolbar-item item-listing">
         <button
           type="button"
           class="toolbar-btn icon-btn"
@@ -743,7 +915,7 @@
       </div>
       {/if}
 
-      <div class="toolbar-item">
+      <div class="toolbar-item item-jukebox">
         <button
           type="button"
           class="toolbar-btn jukebox-btn"
@@ -775,7 +947,7 @@
            左右各留半个工具栏高（`ToolbarButton.cs:108`）。官方没有悬停说明（`TooltipText` 在线 / 离线时为空，`:136-140`），这里也不挂。
            只在本站有登录中转时出现；探测之前、未启用时整个不渲染。连接中头像上压一层加载指示（官方 `LoadingLayer`，`:73-79`）。 -->
       {#if $osuAccount.phase === 'signedOut' || $osuAccount.phase === 'connecting' || $osuAccount.phase === 'signedIn'}
-        <div class="toolbar-item">
+        <div class="toolbar-item item-user">
           <button
             type="button"
             class="toolbar-btn user-btn"
@@ -806,7 +978,35 @@
 
       <ToolbarClock active={!hidden} />
 
-      <div class="toolbar-item">
+      <!-- #192: one-tap browser fullscreen. Only on touch devices in a browser tab (not desktop, not an installed app); without the
+           Fullscreen API (iPhone Safari) it posts a short how-to instead of doing nothing. The glyph is original geometry (corner marks). -->
+      {#if fullscreenMode !== 'hidden'}
+        <div class="toolbar-item item-fullscreen">
+          <button
+            type="button"
+            class="toolbar-btn icon-btn fullscreen-btn"
+            aria-label={t(fullscreenOn ? ShellStrings.toolbarFullscreenExit : ShellStrings.toolbarFullscreenEnter)}
+            aria-pressed={fullscreenMode === 'toggle' ? fullscreenOn : undefined}
+            onclick={(e) => {
+              flash(e.currentTarget)
+              void onFullscreenButton()
+            }}
+            data-testid="toolbar-fullscreen"
+            data-mode={fullscreenMode}
+            data-on={fullscreenOn}
+            use:hoverClickSounds={{ tag: 'toolbar-fullscreen' }}
+            >{@render layers(false, false)}<span class="btn-icon"
+              ><svg class="fullscreen-glyph" viewBox="0 0 20 20" aria-hidden="true"
+                >{#if fullscreenOn}<path d="M7 2 V7 H2 M13 2 V7 H18 M7 18 V13 H2 M13 18 V13 H18" />{:else}<path
+                    d="M2 7 V2 H7 M13 2 H18 V7 M2 13 V18 H7 M13 18 H18 V13"
+                  />{/if}</svg
+              ></span
+            ></button
+          >
+        </div>
+      {/if}
+
+      <div class="toolbar-item item-notifications">
         <button
           type="button"
           class="toolbar-btn icon-btn notification-indicator"
@@ -834,6 +1034,36 @@
   </div>
 </div>
 
+<!-- #160 / #192: the mode picker (phone portrait, or opened through `openModeMenu()`): official modes, then the arcade group;
+     every row at least 44 px tall. A bottom sheet: close button, backdrop tap, swipe down, Esc. -->
+<BottomSheet open={modeMenuOpen} title={t(ShellStrings.toolbarModeSheetTitle)} onclose={() => (modeMenuOpen = false)} testid="toolbar-mode-sheet">
+  <div class="mode-menu" role="menu" aria-label={t(ShellStrings.toolbarRulesetsLabel)} data-testid="toolbar-mode-menu-list">
+    {#each [{ label: t(ArcadeStrings.officialGroupLabel), ids: RULESET_IDS as readonly PlayModeId[] }, { label: t(ArcadeStrings.groupLabel), ids: arcadeIds as readonly PlayModeId[] }] as group (group.label)}
+      {#if group.ids.length > 0}
+        <div class="mode-menu-group" role="group" aria-label={group.label}>
+          <span class="mode-menu-caption" aria-hidden="true">{group.label}</span>
+          {#each group.ids as mode (mode)}
+            <button
+              type="button"
+              class="mode-menu-option"
+              class:is-active={$playMode === mode}
+              role="menuitemradio"
+              aria-checked={$playMode === mode}
+              onclick={() => pickFromModeMenu(mode)}
+              data-testid="toolbar-mode-option-{mode}"
+              data-mode={mode}
+            >
+              <span class="mode-menu-mark" aria-hidden="true"></span>
+              <span class="mode-menu-icon" aria-hidden="true"><PlayModeIcon {mode} /></span>
+              <span class="mode-menu-label">{playModeLabel(mode)}</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
+    {/each}
+  </div>
+</BottomSheet>
+
 <JukeboxPopover open={jukeboxOpen} onClose={closeJukebox} bind:element={popoverEl} />
 <BeatmapListingOverlay open={listingOpen} onClose={() => setListingOpen(false)} />
 <LoginOverlay open={loginOpen} onClose={() => setLoginOpen(false)} bind:element={loginEl} />
@@ -852,6 +1082,17 @@
   }
 
   /* 官方 `ToolbarBackground.gradientBackground`：贴着工具栏底边向下 80 单位，黑 0.7 → 0 的竖直渐变（`Toolbar.cs:222-230`）。 */
+  /* #159：手机竖屏的排版宽只有 470 单位上下（`design/screenUnits.ts`），整排按钮（约 530 单位）放不下：收起只供阅读的时钟与登录按钮上的名字（头像仍在、仍可点）。
+   * 其余按钮的宽高照官方（官方手机的工具栏也是 40 单位高）。横屏与桌面不动。 */
+  .toolbar[data-phone-layout='portrait'] :global(.toolbar-clock),
+  .toolbar[data-phone-layout='portrait'] .user-name {
+    display: none;
+  }
+  /* #159 安全区：横屏手机的刘海 / 圆角在左右，按钮行让开（`app.css` 根上的 `--safe-*`，没有这类区域的设备上为 0）。 */
+  .toolbar[data-phone-layout] {
+    padding-inline: var(--safe-left) var(--safe-right);
+  }
+
   .toolbar-gradient {
     position: absolute;
     top: 100%;
@@ -1150,5 +1391,231 @@
     line-height: calc(var(--s1) * 16);
     text-align: center;
     box-shadow: 0 0 0 calc(var(--s1) * 2) var(--surface-2);
+  }
+
+  /* #159 触屏点按目标（`data-touch`，`shell/phoneLayout.ts` 的 `touchTargets`）：每个按钮的可点区域不小于 44 × 44 CSS px，工具栏的观感高度不变（官方 40 单位）。
+   * 宽：按钮本身不窄于 44 px。高：`::after` 从按钮顶往下铺到 44 px，伸出工具栏下沿的那一截也归这个按钮（压在屏幕内容之上，偏离登记见 `PRODUCT.md`）。
+   * #192：手机（竖屏、横屏）上工具栏本身就是 44 px 高（见下），`::after` 不再伸出；这一条留给触屏平板。 */
+  .toolbar[data-touch] .toolbar-btn {
+    min-width: 44px;
+  }
+  .toolbar[data-touch] .toolbar-btn::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: max(100%, 44px);
+  }
+
+  /* #192 手机壳：触屏手机上工具栏是 44 px 高、再让开顶部安全区（刘海）。官方工具栏 40 单位在手机上只有 33 px，按钮够不到 44 px 的热区；
+   * 44 与已有的让位一致：选歌页、漫游台、提示条、模式抽屉都按 `安全区 + max(工具栏高, 44px)` 排在它下面。整条铺满视口宽，不留右侧空当。
+   * 触屏上没有滚轮调音量，音乐按钮边上那根音量条（`ToolbarMusicButton` 的滚轮反馈）只剩一根细线，不画。 */
+  .toolbar[data-touch][data-phone-layout] {
+    height: calc(var(--safe-top) + max(var(--toolbar-height), 44px));
+    padding-top: var(--safe-top);
+    box-sizing: border-box;
+    /* 下沿的分隔线画在 44 px 之内（不占高度）：按钮整整 44 px，下面让位 `安全区 + 44px` 的屏幕不被压住 1 px。 */
+    border-bottom: 0;
+    box-shadow:
+      inset 0 -1px 0 var(--border-default),
+      var(--shadow-inset-highlight),
+      0 2px 8px hsl(0 0% 0% / 0.35);
+  }
+  .toolbar[data-touch] .volume-display {
+    display: none;
+  }
+
+  /* #192 手机竖屏：左边是主菜单与模式胶囊，右边（`margin-left: auto` 的空当之后）是找谱、音乐、用户、全屏、通知、设置。
+   * 两组按钮的外层盒子在竖屏上让位（`display: contents`），按钮按 `order` 排；读屏与 Tab 的顺序仍是文档顺序（与桌面同序）。 */
+  .toolbar[data-phone-layout='portrait'] .toolbar-group {
+    display: contents;
+  }
+  .toolbar[data-phone-layout='portrait'] .item-home {
+    order: 1;
+  }
+  .toolbar[data-phone-layout='portrait'] .mode-menu-item {
+    order: 2;
+    flex: 0 1 auto;
+    min-width: 44px;
+  }
+  .toolbar[data-phone-layout='portrait'] .toolbar-spacer {
+    order: 3;
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .toolbar[data-phone-layout='portrait'] .item-listing {
+    order: 4;
+  }
+  .toolbar[data-phone-layout='portrait'] .item-jukebox {
+    order: 5;
+  }
+  .toolbar[data-phone-layout='portrait'] .item-user {
+    order: 6;
+  }
+  .toolbar[data-phone-layout='portrait'] .item-fullscreen {
+    order: 7;
+  }
+  .toolbar[data-phone-layout='portrait'] .item-notifications {
+    order: 8;
+  }
+  .toolbar[data-phone-layout='portrait'] .item-settings {
+    order: 9;
+  }
+  .toolbar[data-touch][data-phone-layout='portrait'] .toolbar-btn {
+    width: 44px;
+    padding-inline: 0;
+    justify-content: center;
+  }
+  .toolbar[data-touch][data-phone-layout='portrait'] .user-btn {
+    width: auto;
+  }
+
+  /* 全屏钮的字形：四个角标（原创几何），进全屏时角标朝里。描边跟随文字色。 */
+  .fullscreen-glyph {
+    width: 100%;
+    height: 100%;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.2;
+    stroke-linecap: square;
+  }
+
+  /* #160: arcade group (design section 8). A thin divider between the groups; each group has its own line, the inactive group's
+   * line fades out (the official one keeps its place, so returning to it is a fade, not a slide across). */
+  .ruleset-line {
+    transition: opacity 200ms;
+  }
+  .ruleset-line.is-faded {
+    opacity: 0;
+  }
+  .mode-group-divider {
+    align-self: center;
+    flex: none;
+    width: 1px;
+    height: calc(var(--s1) * 18);
+    margin-inline: calc(var(--s1) * 6);
+    background: var(--border-default);
+  }
+
+  /* #160: phone portrait collapses both mode groups into the menu button (the sheet lists both groups). */
+  .mode-menu-item {
+    display: none;
+  }
+  .toolbar[data-phone-layout='portrait'] .mode-menu-item {
+    display: flex;
+  }
+  .toolbar[data-phone-layout='portrait'] .ruleset-selector,
+  .toolbar[data-phone-layout='portrait'] .mode-group-divider {
+    display: none;
+  }
+  .mode-menu-btn.is-disabled {
+    filter: brightness(0.5);
+  }
+
+  /* #192 模式胶囊：当前模式的图标 + 一个向下的小折角，不写名字（竖屏 360–412 px 宽时，其余 44 px 按钮排开后留给胶囊的宽放不下名字，
+   * 原先会被截成一两个字母；名字在可访问名称里，竖屏主菜单的模式胶囊与模式抽屉写全名）。底是一块斜切的石墨面（同 `OverlayHeader` 的按钮面），不画圆角胶囊；整颗按钮不窄于 44 px。 */
+  .toolbar[data-phone-layout='portrait'] .toolbar-btn.mode-menu-btn {
+    width: auto;
+    max-width: 100%;
+    min-width: 44px;
+    gap: 8px;
+    padding: 0 12px;
+    color: var(--text-primary);
+  }
+  .toolbar[data-phone-layout='portrait'] .toolbar-btn.mode-menu-btn .btn-bg {
+    display: none;
+  }
+  .mode-pill-face {
+    position: absolute;
+    inset: 7px 4px;
+    background: var(--surface-4);
+    transform: var(--shear-skew);
+    pointer-events: none;
+    transition: background-color var(--duration-fast) var(--ease-out-quint);
+  }
+  .mode-menu-btn[aria-expanded='true'] .mode-pill-face,
+  .mode-menu-btn:active .mode-pill-face {
+    background: var(--surface-6);
+    transition-duration: 0s;
+  }
+  .mode-menu-btn .ruleset-icon-wrap {
+    flex: none;
+    color: var(--accent);
+  }
+  .mode-pill-caret {
+    position: relative;
+    flex: none;
+    width: 10px;
+    height: 6px;
+    fill: none;
+    stroke: var(--text-secondary);
+    stroke-width: 1.6;
+  }
+
+  /* 模式抽屉里的列表：两组，组名是小号大写字幕；每一行 52 px 高（至少 44），当前模式前面一根斜切的强调色条、图标与名字用强调色。 */
+  .mode-menu {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-sm);
+  }
+  .mode-menu-group {
+    display: flex;
+    flex-direction: column;
+  }
+  .mode-menu-caption {
+    padding: 0 var(--space-xs) var(--space-2xs);
+    color: var(--text-tertiary);
+    font-size: var(--font-size-caption2);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+  .mode-menu-option {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+    min-height: 52px;
+    padding: 0 var(--space-xs);
+    border: 0;
+    background: transparent;
+    color: var(--text-primary);
+    font: inherit;
+    font-size: var(--font-size-body);
+    text-align: left;
+    cursor: pointer;
+  }
+  .mode-menu-option + .mode-menu-option {
+    border-top: 1px solid var(--border-subtle);
+  }
+  .mode-menu-option:active {
+    background: var(--surface-3);
+  }
+  @media (hover: hover) {
+    .mode-menu-option:hover {
+      background: var(--surface-3);
+    }
+  }
+  .mode-menu-option.is-active {
+    color: var(--accent);
+    font-weight: var(--font-weight-bold);
+  }
+  .mode-menu-mark {
+    flex: none;
+    width: 4px;
+    height: 22px;
+    background: transparent;
+    transform: var(--shear-skew);
+  }
+  .mode-menu-option.is-active .mode-menu-mark {
+    background: var(--accent);
+  }
+  .mode-menu-icon {
+    flex: none;
+    width: 22px;
+    height: 22px;
+  }
+  .mode-menu-icon :global(svg) {
+    width: 100%;
+    height: 100%;
   }
 </style>

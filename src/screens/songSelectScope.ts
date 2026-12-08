@@ -21,7 +21,7 @@
 //                 进入同理：横幅立即出现，列表 250 ms 之后才收窄（`:281` → `criteriaChanged`）。本站：`scopeFilterSignature` 读实时值，`filteredRows` 读防抖快照里的 `scopedSetId`。
 //   `FilterControl.ScopedBeatmapSetDisplay.cs`（筛选栏的提示条）
 //     :96,126-133  整条可点（`Action = UnscopeBeatmapSet`），里面的「返回」钮（`:76-84`）同一动作；按 Back 且 `!e.Repeat` ⇒ `TriggerClick()` 并吞掉按键。
-//     :106-123    文字「Temporarily showing all beatmaps in」+ 空格 + 集合显示名（粗体，`GetDisplayTitleRomanisable()`，`:114-116`）；进入时 `Margin.Top` 0 → 5（`:110`）、内容自适应高度（`:45`），300 ms OutQuint（`:31`）；退出时 `Margin` 回 0、闪光层从 1 淡出（`:120-121`）。
+//     :106-123    文字「Temporarily showing all difficulties in」+ 空格 + 集合显示名（粗体，`GetDisplayTitleRomanisable()`，`:114-116`）；进入时 `Margin.Top` 0 → 5（`:110`）、内容自适应高度（`:45`），300 ms OutQuint（`:31`）；退出时 `Margin` 回 0、闪光层从 1 淡出（`:120-121`）。
 //   `FilterControl.cs:394-395`（`InnerTextBox.OnPressed`）搜索框在该状态下不处理 Back（返回 false）：Esc 先退出，不先清空搜索文字。
 //
 // 偏离：官方 `UnscopeBeatmapSet` 退出时恢复的是 `CurrentGroupedBeatmap`（分组 + 难度）；本站恢复的是难度（分组由展开状态跟着选中项推出）。

@@ -2,7 +2,15 @@
   // #87 PR-C 漫游台右侧的 360 单位抽屉外壳（调谐、巡航记录、Mods 共用）：停在页脚之上，`--surface-1` 实底、左缘 1px `--border-default`，
   // 标题行左边是斜切色条 + 标题，右边是动作（恢复默认等）与 Esc。官方没有漫游，有意偏离官方，见 #87。
   // 度量读宿主（`RoamStage.svelte` 根节点）写的 `--ss-u` / `--ss-footer-h`（`songSelectLayout.ts` 的 `songSelectCssVars`）。
-  import type { Snippet } from 'svelte'
+  //
+  // #192 U2：手机竖屏上不画右侧这条窄抽屉（390 宽里只剩一条挤扁的文字），改成共用的全宽底部抽屉（`shell/mobile/BottomSheet.svelte`）：
+  // 拖动指示条、顶栏（标题、动作、屏内的 ×）、点遮罩或下滑关闭，层级在横竖屏提示条之上。内容与桌面是同一份（`children` / `footer`）。
+  // 底部抽屉挂在 `document.body` 下，宿主根节点上的 `--ss-*` 变量继承不到，宿主经 context（`ROAM_HOST_VARS`）把同一串变量交过来，写在抽屉的内容块上。
+  // 竖屏下宿主在关上之后仍保留这个组件一会儿（`open` 置假），收起动画才走得完；其余版式 `open` 为假时不画。
+  import { getContext, type Snippet } from 'svelte'
+  import BottomSheet from '../../shell/mobile/BottomSheet.svelte'
+  import { phoneLayout } from '../../shell/phoneLayout.ts'
+  import { ROAM_HOST_VARS } from './roamStageModel.ts'
   import { t } from '../../i18n/index.ts'
   import { RoamStrings } from '../../i18n/strings/roam.ts'
   import { hoverClickSounds } from '../../audio/ui/uiSoundActions.ts'
@@ -14,10 +22,27 @@
     actions?: Snippet
     children: Snippet
     footer?: Snippet
+    /** #192 U2：竖屏的底部抽屉开没开（缺省开）。 */
+    open?: boolean
   }
-  let { title, testid, onClose, actions, children, footer }: Props = $props()
+  let { title, testid, onClose, actions, children, footer, open = true }: Props = $props()
+  const hostVars = getContext<(() => string) | undefined>(ROAM_HOST_VARS)
 </script>
 
+{#snippet sheetActions()}
+  <div class="rs-sheet-actions">{@render actions?.()}</div>
+{/snippet}
+
+{#if $phoneLayout === 'portrait'}
+  <BottomSheet {open} {title} onclose={onClose} {testid} headerExtra={actions ? sheetActions : undefined} maxHeight="80dvh">
+    <div class="rs-sheet" data-roam-drawer style={hostVars?.()}>
+      {@render children()}
+      {#if footer}
+        <footer class="rs-drawer-foot rs-sheet-foot">{@render footer()}</footer>
+      {/if}
+    </div>
+  </BottomSheet>
+{:else if open}
 <aside class="rs-drawer" data-testid={testid} data-roam-drawer aria-label={title}>
   <header class="rs-drawer-head">
     <span class="rs-drawer-bar" aria-hidden="true"></span>
@@ -35,6 +60,7 @@
     {/if}
   </div>
 </aside>
+{/if}
 
 <style>
   .rs-drawer {
@@ -136,5 +162,41 @@
     color: var(--text-muted);
     font-size: calc(var(--ss-u) * 12);
     line-height: var(--line-height-normal);
+  }
+
+  /* #192 U2：底部抽屉里的内容块（`BottomSheet` 的内容区自己滚动、自己有内边距）。竖排，桌面抽屉 `.rs-drawer-body` 的那条留白（为右下角 logo 让位）这里不需要。 */
+  .rs-sheet {
+    display: flex;
+    flex-direction: column;
+    min-height: 100%;
+  }
+
+  /* 底部小字：竖屏下面没有 logo，不留右边那 150 单位，字不小于 12 px。 */
+  .rs-sheet-foot {
+    margin-top: var(--space-md);
+    padding: var(--space-xs) 0 0;
+    font-size: max(12px, calc(var(--ss-u) * 12));
+  }
+
+  /* 顶栏里的动作（恢复默认等）：文字钮，热区高 44（`OverlayHeader` 的约定：附加动作自己保证热区）。 */
+  .rs-sheet-actions {
+    display: flex;
+    align-items: center;
+  }
+
+  .rs-sheet-actions :global(button) {
+    min-height: 44px;
+    padding: 0 var(--space-xs);
+    border: 0;
+    background: none;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: var(--font-size-caption1);
+    font-weight: var(--font-weight-semibold);
+    cursor: pointer;
+  }
+
+  .rs-sheet-actions :global(button:active) {
+    color: var(--text-primary);
   }
 </style>
