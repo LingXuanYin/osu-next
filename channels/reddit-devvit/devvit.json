@@ -29,8 +29,8 @@
   "menu": {
     "items": [
       {
-        "label": "Create a su!webo post",
-        "description": "Create a new su!webo rhythm game post.",
+        "label": "Create an osu!next post",
+        "description": "Create a new osu!next rhythm game post.",
         "location": "subreddit",
         "endpoint": "/internal/on/menu/new-post"
       }

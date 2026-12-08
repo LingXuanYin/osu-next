@@ -1,4 +1,4 @@
-// Glue between the su!webo build (classic script `assets/app.js`, loaded by
+// Glue between the osu!next build (classic script `assets/app.js`, loaded by
 // game.html) and Devvit: links to other sites open through navigateTo, which
 // asks the user to confirm before leaving Reddit. A plain anchor or
 // window.open would be blocked or open inside the post's iframe.

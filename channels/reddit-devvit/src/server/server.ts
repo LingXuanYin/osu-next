@@ -12,7 +12,7 @@ import {
   PROXY_HOSTS,
 } from '../shared/api.ts'
 
-const POST_TITLE = 'su!webo: rhythm game in your browser'
+const POST_TITLE = 'osu!next: rhythm game in your browser'
 
 /** Devvit caps a server fetch response at 10 MB; anything larger fails anyway, so say so up front. */
 const MAX_PROXY_BYTES = 10 * 1024 * 1024
