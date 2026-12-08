@@ -43,7 +43,7 @@ deviceProfile.subscribe((profile) => {
 })
 
 // #159：PWA 的 service worker（`public/sw.js`）。只在生产构建、没有测试钩子时注册（条件与理由见 `platform/serviceWorker.ts`）；
-// 等页面 `load` 之后再注册，不和启动抢网络与主线程。地址照 Vite 的 base（根域 `/`，GitHub Pages `/suwebo/`）。
+// 等页面 `load` 之后再注册，不和启动抢网络与主线程。地址照 Vite 的 base（根域 `/`，GitHub Pages `/osu-next/`）。
 {
   const container = 'serviceWorker' in navigator ? navigator.serviceWorker : undefined
   // 渠道构建按能力表（`CHANNEL_CAPS.serviceWorker`）不注册。Discord Activity 里也不注册：页面经 Discord 的代理与 URL 映射加载，缓存层夹在中间只会让映射后的请求更难排查。

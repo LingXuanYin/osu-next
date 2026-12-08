@@ -152,7 +152,7 @@ test.describe('桌面（没有触屏）', () => {
 })
 
 test.describe('PWA', () => {
-  test('清单可取到：名字 osu!next，图标都在，相对地址（根域与 /suwebo/ 两种 base 都对）', async ({ page }) => {
+  test('清单可取到：名字 osu!next，图标都在，相对地址（根域与 /osu-next/ 两种 base 都对）', async ({ page }) => {
     await page.goto('/')
     const href = await page.locator('link[rel="manifest"]').getAttribute('href')
     expect(href).toMatch(/manifest\.webmanifest$/)

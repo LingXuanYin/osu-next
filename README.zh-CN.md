@@ -7,20 +7,20 @@
 
 [English](README.md) · **简体中文**
 
-[![CI](https://github.com/LingXuanYin/suwebo/actions/workflows/ci.yml/badge.svg)](https://github.com/LingXuanYin/suwebo/actions/workflows/ci.yml)
+[![CI](https://github.com/LingXuanYin/osu-next/actions/workflows/ci.yml/badge.svg)](https://github.com/LingXuanYin/osu-next/actions/workflows/ci.yml)
 [![License: Custom](https://img.shields.io/badge/License-Custom-ff66ab.svg)](LICENSE)
-[![在线试玩](https://img.shields.io/badge/在线试玩-suwebo.anti--entropy.link-36cbe2?logo=googlechrome&logoColor=white)](https://suwebo.anti-entropy.link)
-[![GitHub Pages](https://img.shields.io/badge/镜像站-GitHub%20Pages-6e5494?logo=github&logoColor=white)](https://lingxuanyin.github.io/suwebo/)
+[![在线试玩](https://img.shields.io/badge/在线试玩-osu--next.anti--entropy.link-36cbe2?logo=googlechrome&logoColor=white)](https://osu-next.anti-entropy.link)
+[![GitHub Pages](https://img.shields.io/badge/镜像站-GitHub%20Pages-6e5494?logo=github&logoColor=white)](https://lingxuanyin.github.io/osu-next/)
 [![X](https://img.shields.io/badge/X-@YGNC232031-000000?logo=x&logoColor=white)](https://x.com/YGNC232031/status/2127267299203960899)
 [![Node](https://img.shields.io/badge/Node.js-24+-339933?logo=nodedotjs&logoColor=white)](package.json)
 
 <br />
 
-### **[▶ 立即在线游玩（suwebo.anti-entropy.link）](https://suwebo.anti-entropy.link)** &nbsp;·&nbsp; **[GitHub Pages 镜像](https://lingxuanyin.github.io/suwebo/)** &nbsp;·&nbsp; **[作者 X (@YGNC232031)](https://x.com/YGNC232031/status/2127267299203960899)**
+### **[▶ 立即在线游玩（osu-next.anti-entropy.link）](https://osu-next.anti-entropy.link)** &nbsp;·&nbsp; **[GitHub Pages 镜像](https://lingxuanyin.github.io/osu-next/)** &nbsp;·&nbsp; **[作者 X (@YGNC232031)](https://x.com/YGNC232031/status/2127267299203960899)**
 
-*在浏览器中运行的非官方 [osu!lazer](https://github.com/ppy/osu)（[osu.ppy.sh](https://osu.ppy.sh/)，`ppy/osu`，MIT）逻辑与算法移植 —— 全四模式覆盖，纯前端静态站，零后端。原名 su!webo。项目仓库：[LingXuanYin/suwebo](https://github.com/LingXuanYin/suwebo)。*
+*在浏览器中运行的非官方 [osu!lazer](https://github.com/ppy/osu)（[osu.ppy.sh](https://osu.ppy.sh/)，`ppy/osu`，MIT）逻辑与算法移植 —— 全四模式覆盖，纯前端静态站，零后端。原名 su!webo。项目仓库：[LingXuanYin/osu-next](https://github.com/LingXuanYin/osu-next)。*
 
-<sub>发布前预览站（待发布的改动，可能不稳定）：[suwebo-preview.anti-entropy.link](https://suwebo-preview.anti-entropy.link)。正常游玩请用上面的正式站。</sub>
+<sub>发布前预览站（待发布的改动，可能不稳定）：[osu-next-preview.anti-entropy.link](https://osu-next-preview.anti-entropy.link)。正常游玩请用上面的正式站。</sub>
 
 </div>
 
@@ -103,7 +103,7 @@
 
 ## 快速开始（玩家）
 
-1. 打开 **[suwebo.anti-entropy.link](https://suwebo.anti-entropy.link)**（或 [GitHub Pages 镜像站](https://lingxuanyin.github.io/suwebo/)）。
+1. 打开 **[osu-next.anti-entropy.link](https://osu-next.anti-entropy.link)**（或 [GitHub Pages 镜像站](https://lingxuanyin.github.io/osu-next/)）。
 2. 将本地的 `.osz` 谱面（或 `.osk` 皮肤、`.osr` 回放）直接拖入浏览器窗口，或在选歌页 / 设置页点击导入。
 3. 在顶部工具栏切换模式，按需开启 Mod，点击难度卡片即可开始游玩。
 
@@ -122,8 +122,8 @@
 
 ```bash
 # 1. 克隆并安装依赖
-git clone https://github.com/LingXuanYin/suwebo.git
-cd suwebo
+git clone https://github.com/LingXuanYin/osu-next.git
+cd osu-next
 npm ci
 
 # 2. 启动本地开发服务器（http://localhost:5173）
@@ -200,8 +200,8 @@ src/
 本项目源代码受 **[osu!next 源代码许可协议](LICENSE)**（强制原样归属、禁止换皮重命名与非商业授权）约束。
 
 - **强制原样归属要求**：任何针对本代码库（或其任意部分）的使用、Fork、修改、再分发、封装或部署/托管行为，均必须在打开其源码主页、构建产物及任何后续产物的第一眼可见位置原样保留 `osu!next` 项目标识及以下四条链接，且不得删改、隐藏或换皮重命名：
-  - 项目仓库：<https://github.com/LingXuanYin/suwebo>
-  - 项目官网：<https://suwebo.anti-entropy.link/>
+  - 项目仓库：<https://github.com/LingXuanYin/osu-next>
+  - 项目官网：<https://osu-next.anti-entropy.link/>
   - 上游 osu! 仓库：<https://github.com/ppy/osu>
   - 上游 osu! 官网：<https://osu.ppy.sh/>
   - 若包含或部署漫游推荐流功能（`src/roam/`），亦须同步原样保留上游仓库链接：<https://github.com/lEttEr93/OsuRoam>（MIT）。

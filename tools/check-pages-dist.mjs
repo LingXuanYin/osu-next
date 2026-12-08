@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 80 号票：`npm run build:pages` 产物的验收检查（发布到公开仓之前跑一遍）。
 //
-//   node tools/check-pages-dist.mjs [目录=dist-pages] [前缀=/suwebo/]
+//   node tools/check-pages-dist.mjs [目录=dist-pages] [前缀=/osu-next/]
 //
 // 检查：没有 .map 文件、JS / CSS 里没有 sourceMappingURL 注释、JS / CSS / HTML 里没有 `__ow*` 测试钩子（issue #4）；根目录有 LICENSE、THIRD-PARTY-NOTICES.md、空的 .nojekyll；
 // index.html 与 CSS 里每一处站内资源路径都带前缀；JS 里没有以 `/assets/` 开头（漏了前缀）的字符串。
@@ -11,7 +11,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { extname, join, relative, resolve } from 'node:path'
 
 const dir = resolve(process.argv[2] ?? 'dist-pages')
-const prefix = process.argv[3] ?? '/suwebo/'
+const prefix = process.argv[3] ?? '/osu-next/'
 if (!existsSync(join(dir, 'index.html'))) {
   console.error(`${dir} 里没有 index.html（先 npm run build:pages）`)
   process.exit(2)
