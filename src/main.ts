@@ -46,8 +46,8 @@ deviceProfile.subscribe((profile) => {
 // 等页面 `load` 之后再注册，不和启动抢网络与主线程。地址照 Vite 的 base（根域 `/`，GitHub Pages `/suwebo/`）。
 {
   const container = 'serviceWorker' in navigator ? navigator.serviceWorker : undefined
-  // Discord Activity 里不注册：页面经 Discord 的代理与 URL 映射加载，缓存层夹在中间只会让映射后的请求更难排查。
-  const swEnv: ServiceWorkerEnv = { production: import.meta.env.PROD, testHooks: __OW_TEST_HOOKS__, hasServiceWorker: container !== undefined && !isDiscordActivity() }
+  // 渠道构建按能力表（`CHANNEL_CAPS.serviceWorker`）不注册。Discord Activity 里也不注册：页面经 Discord 的代理与 URL 映射加载，缓存层夹在中间只会让映射后的请求更难排查。
+  const swEnv: ServiceWorkerEnv = { production: import.meta.env.PROD, testHooks: __OW_TEST_HOOKS__, hasServiceWorker: container !== undefined && !isDiscordActivity() && CHANNEL_CAPS.serviceWorker }
   const register = (): void => void registerServiceWorker(swEnv, import.meta.env.BASE_URL, container)
   if (document.readyState === 'complete') register()
   else window.addEventListener('load', register, { once: true })
