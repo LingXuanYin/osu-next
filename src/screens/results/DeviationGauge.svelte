@@ -7,14 +7,19 @@
   import { t } from '../../i18n/index.ts'
   import { ResultsStrings } from '../../i18n/strings/results.ts'
   import type { GaugeModel } from './deviationGauge.ts'
+  // #160: arcade runs name the window after their Great judgement (official runs: the official text, unchanged).
+  import { gaugeLabelText, gaugeWindowText } from '../../arcade/shell/resultsArcade.ts'
+  import type { PlayModeId } from '../../modes/playMode.ts'
 
   interface Props {
     model: GaugeModel
     /** 评级色（CSS 颜色）。 */
     colour: string
+    /** #160: the play mode of the run (picks the window caption). */
+    mode?: PlayModeId
   }
 
-  let { model, colour }: Props = $props()
+  let { model, colour, mode }: Props = $props()
 
   const signed = (ms: number, digits: number): string => `${ms > 0 ? '+' : ms < 0 ? '−' : ''}${Math.abs(ms).toFixed(digits)}`
   /** 平均偏差的读数：负 = 早、正 = 晚，两位小数（`results-average-error`）。 */
@@ -27,11 +32,11 @@
   const meanText = $derived(model.meanMs === null ? '—' : `${signed(model.meanMs, 1)}ms`)
   const meanReadout = $derived(model.meanMs === null ? '—' : formatOffset(model.meanMs))
   const urText = $derived(model.ur === null ? '—' : model.ur.toFixed(2))
-  const windowText = $derived(model.windowMs === null ? null : t(ResultsStrings.gaugeWindow, { ms: Math.round(model.windowMs) }))
+  const windowText = $derived(model.windowMs === null ? null : gaugeWindowText(mode, Math.round(model.windowMs)))
   const label = $derived(
     model.hits === 0
       ? t(ResultsStrings.gaugeEmpty)
-      : t(ResultsStrings.gaugeLabel, { ur: urText, mean: meanText, window: model.windowMs === null ? '—' : Math.round(model.windowMs) }),
+      : gaugeLabelText(mode, { ur: urText, mean: meanText, window: model.windowMs === null ? '—' : Math.round(model.windowMs) }),
   )
   function tickText(ms: number, kind: 'edge' | 'window' | 'zero'): string {
     if (kind === 'zero') return '0'

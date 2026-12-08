@@ -20,6 +20,7 @@ import { deserializeSelectedModSettings } from '../mods/modSettings.ts'
 import { adaptiveSpeedInitialRateOf } from '../mods/modSettingsConsumers.ts'
 import { determineRateMode, sampleRateMode } from '../mods/rateMode.ts'
 import { createModeRuleset } from '../modes/registry.ts'
+import { modRulesetOf } from '../modes/playMode.ts'
 import type { ModeRulesetScoreState } from '../modes/types.ts'
 import { replayFailVeto } from './failGate.ts'
 import { attachPlaybackPatch } from './patch.ts'
@@ -35,7 +36,8 @@ const TAIL_MS = 5000
  */
 export function resimulateReplay(beatmap: Beatmap, replay: Replay): ModeRulesetScoreState {
   const mods = replay.mods
-  const modSettings = deserializeSelectedModSettings(replay.mode, replay.modSettings)
+  // #160：街机回放的 mod 设置按宿主（osu）的规则还原。
+  const modSettings = deserializeSelectedModSettings(modRulesetOf(replay.mode), replay.modSettings)
   const played = applyModsToBeatmap(beatmap, mods, modSettings)
   const ruleset = createModeRuleset(replay.mode)
   ruleset.loadBeatmap(played, {
@@ -49,7 +51,7 @@ export function resimulateReplay(beatmap: Beatmap, replay: Replay): ModeRulesetS
 
   const rateMode = determineRateMode(mods, played, modSettings)
   const frames = replay.frames
-  if (rateMode.kind === 'adaptive') ruleset.enableAdaptiveSpeed?.(adaptiveSpeedInitialRateOf(replay.mode, modSettings))
+  if (rateMode.kind === 'adaptive') ruleset.enableAdaptiveSpeed?.(adaptiveSpeedInitialRateOf(modRulesetOf(replay.mode), modSettings))
   else ruleset.setGameplayRate(sampleRateMode(rateMode, frames.length > 0 ? frames[0]!.timeMs : 0))
 
   // 逐帧推进：每一帧之前先把这一刻的速率推给 ruleset（真实判定会把它写进命中事件），与 `Gameplay.svelte` 的 `syncGameplayRate` 同一顺序。

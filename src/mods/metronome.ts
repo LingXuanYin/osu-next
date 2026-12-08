@@ -1,9 +1,12 @@
 // 24b 号票：Muted（MU）节拍器——纯计算部分。逐字对照
 // `osu.Game/Rulesets/Mods/MetronomeBeat.cs` + 其基类 `osu.Game/Graphics/Containers/
 // BeatSyncedContainer.cs`（`pinned-b11b274d`，已 `git show` 核对）：
-//   - `Divisor = 1`（`BeatSyncedContainer` 字段——每个节拍触发一次，不细分；`MinimumBeatLength`
-//     未被 `MetronomeBeat` 设置，恒为 0，`while (beatLength < MinimumBeatLength) beatLength *= 2`
-//     这段翻倍逻辑因此恒不生效，不需要移植）。
+//   - `Divisor = 1`（`BeatSyncedContainer` 字段——每个节拍触发一次，不细分）。`MinimumBeatLength`
+//     未被 `MetronomeBeat` 设置，取基类缺省：旧钉点是 0（`while (beatLength < MinimumBeatLength) beatLength *= 2`
+//     恒不生效），自 ppy/osu PR 38997 起是 50 ms（`latest-20261126:BeatSyncedContainer.cs:72,130-131`），
+//     所以拍长低于 50 ms 时翻倍，拍号、拍点、距下一拍的时间都按翻倍后的步长算（`shell/beatSync.ts` 的
+//     `effectiveBeatLength`）。门槛「第一个物件前一小节」与前瞻不受影响，仍读计时点原拍长（`MetronomeBeat.OnNewBeat`
+//     读的是 `timingPoint.BeatLength`）。
 //   - `beatIndex = (int)((currentTrackTime - TimingPoint.Time) / beatLength) - (OmitFirstBarLine ? 1 : 0)`，
 //     `currentTrackTime < TimingPoint.Time` 时再 `beatIndex--`（`BeatSyncedContainer.cs:130-134`）——
 //     `(int)` 是向零截断，不是向下取整，与负数时间下的取整方向有关，故本模块用 `Math.trunc`
@@ -195,6 +198,7 @@
 // 输出延迟 ≥ 16ms 时它晚 ≥ 16ms，按官方语义不响。此前它响不响取决于起播后第一帧来得多快（115 票）。
 
 import type { TimingControlPoint } from '../beatmap/controlPoints.ts'
+import { effectiveBeatLength } from '../shell/beatSync.ts'
 
 /** `BeatSyncedContainer.MISTIMED_ALLOWANCE`（`:49`）。 */
 const MISTIMED_ALLOWANCE_MS = 16
@@ -270,7 +274,7 @@ export interface MetronomeBeatEvent {
  *  `timingPoint.beatLength <= 0`（病态谱面数据）时没有意义的节拍可数，返回 0。 */
 export function beatIndexAt(timingPoint: TimingControlPoint, timeMs: number): number {
   if (!(timingPoint.beatLength > 0)) return 0
-  let beatIndex = Math.trunc((timeMs - timingPoint.time) / timingPoint.beatLength)
+  let beatIndex = Math.trunc((timeMs - timingPoint.time) / effectiveBeatLength(timingPoint.beatLength))
   if (timingPoint.omitFirstBarLine) beatIndex -= 1
   if (timeMs < timingPoint.time) beatIndex -= 1
   return beatIndex
@@ -278,7 +282,7 @@ export function beatIndexAt(timingPoint: TimingControlPoint, timeMs: number): nu
 
 /** 逐字对应 `TimeSinceLastBeat` 的计算（`BeatSyncedContainer.cs:135-139`）。 */
 function timeSinceLastBeatMs(timingPoint: TimingControlPoint, timeMs: number): number {
-  const beatLength = timingPoint.beatLength
+  const beatLength = effectiveBeatLength(timingPoint.beatLength)
   let timeUntilNextBeat = (timingPoint.time - timeMs) % beatLength
   if (timeUntilNextBeat <= 0) timeUntilNextBeat += beatLength
   return beatLength - timeUntilNextBeat
@@ -353,7 +357,8 @@ export function advanceMetronome(
   const beatIndex = beatIndexAt(timingPoint, timeMs)
   const key = `${timingPoint.time}:${beatIndex}`
   const sinceLastBeat = timeSinceLastBeatMs(timingPoint, timeMs)
-  const boundaryTrackTimeMsFor = (b: number): number => timingPoint.time + b * timingPoint.beatLength
+  const stepMs = effectiveBeatLength(timingPoint.beatLength) // MinimumBeatLength 翻倍后的步长
+  const boundaryTrackTimeMsFor = (b: number): number => timingPoint.time + b * stepMs
   // 115：到达时间轴（`AudioClock.contextTimeAtTrackTime` 换算 `when` 用的那条，点击与主音轨在这条轴上对齐）上的「现在」，谱面 ms。
   // `timeMs` 是听到的时间，比它晚 `outputLatencyMs × rate`（推导见下面「前瞻」一节）。
   const outputNowMs = timeMs + outputLatencyWindowMs(outputLatencyMs, rate)
@@ -415,7 +420,7 @@ export function advanceMetronome(
   // `/rate` 换回真实 ms 后就是"最近 2 个真实帧"这个不随速率变化的目标提前量），解得触发阈值
   //     `msUntilNextBoundary = lookaheadMs + outputLatencyMs × rate`——`outputLatencyMs` 是真实 ms，换成谱面 ms 要乘 `rate`；
   // 乘 `rate` 之后真实提前量里的 `outputLatencyMs` 刚好消掉，`W = lookaheadMs/rate` 不随 `outputLatencyMs` 变，不是巧合。
-  const msUntilNextBoundary = timingPoint.beatLength - sinceLastBeat
+  const msUntilNextBoundary = stepMs - sinceLastBeat
   const nextBeatIndex = beatIndex + 1
   const nextKey = `${timingPoint.time}:${nextBeatIndex}`
 

@@ -176,6 +176,7 @@ function makeObjects(r: () => number, n: number): CatchObjectState[] {
       catchAtMs: null,
       comboAtJudgement: null,
       accentTint: null,
+      catcherXAtJudgement: null,
     })
     // 间隔：同刻 / 小数 / 大跨度混合
     const g = r()

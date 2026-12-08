@@ -38,7 +38,8 @@ export const OFFICIAL_COLUMN_ORDER: Readonly<Record<RulesetId, Columns>> = {
   catch: {
     DifficultyReduction: ['EZ', 'NF', 'HT', 'DC'],
     DifficultyIncrease: ['HR', 'SD', 'PF', 'DT', 'NC', 'HD', 'FL', 'AC'],
-    Conversion: ['DA', 'MR'],
+    // #158：RF 排在 MR 之后（tag 2026.1204.0-tachyon 的 `CatchRuleset.cs:157-161`：DA、CL、MR、RF）。
+    Conversion: ['DA', 'MR', 'RF'],
     Automation: ['AT', 'CN', 'RX'],
     Fun: ['WU', 'WD', 'MU', 'SY'],
   },

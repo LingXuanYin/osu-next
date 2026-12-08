@@ -11,5 +11,6 @@ export function scoresOfDifficulty(
   allScores: readonly StoredScoreRecord[],
   difficulty: { beatmapMd5: string; mode: RulesetId },
 ): StoredScoreRecord[] {
-  return allScores.filter((score) => score.beatmapMd5 === difficulty.beatmapMd5 && score.mode === difficulty.mode)
+  // #160: `score.arcade === undefined` keeps arcade records out even if they ever get mixed into the official array.
+  return allScores.filter((score) => score.beatmapMd5 === difficulty.beatmapMd5 && score.mode === difficulty.mode && score.arcade === undefined)
 }

@@ -28,6 +28,8 @@ export const ListingStrings = {
 
   // ---- 搜索与筛选 ----
   searchPlaceholder: msg('listing.search_placeholder', 'type in keywords...'),
+  /** #192：手机竖屏收起筛选行的开关。 */
+  filterToggle: msg('listing.filter_toggle', 'Filters'),
   filterMode: msg('listing.filter.mode', 'Mode'),
   filterStatus: msg('listing.filter.status', 'Status'),
   filterAny: msg('listing.filter.any', 'Any'),
@@ -101,6 +103,8 @@ export const ListingStrings = {
   notifyDownloading: msg('listing.notify.downloading', 'Downloading {name}'),
   /** 换了镜像：`{failed}` 失败了，正在试 `{next}`。 */
   switching: msg('listing.notify.switching', '{failed} failed, trying {next}.'),
+  /** #199：瞬时失败后自动重试的等待说明（`{seconds}` 秒后开始第 `{attempt}` 轮，共 `{total}` 轮）。 */
+  retrying: msg('listing.notify.retrying', 'The connection was interrupted. Retrying in {seconds}s ({attempt}/{total}).'),
   noteIncludesVideo: msg('listing.notify.note_includes_video', '{mirror} has no no-video version, so this download includes the video and is larger.'),
   noteVerySlow: msg('listing.notify.note_very_slow', '{mirror} is very slow, this may take several minutes.'),
   noteNoVideoUnavailable: msg('listing.notify.note_no_video_unavailable', '{mirror} has no no-video version, so this download includes the video.'),

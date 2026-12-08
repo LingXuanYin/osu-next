@@ -12,7 +12,7 @@ import { parseBeatmap } from './parser.ts'
 import { pickMainStoryboardFile } from '../storyboard/mainStoryboardFile.ts'
 import { buildSliderModel } from '../modes/osu/sliderObjects.ts'
 import { totalColumnsFromCircleSize } from '../modes/mania/columns.ts'
-import { normalizeArchiveName, selectorMatches, type EntrySelector } from './oszWorkerProtocol.ts'
+import { assertEntrySizeAllowed, assertNoCaseOnlyDuplicates, normalizeArchiveName, selectorMatches, type EntrySelector } from './oszWorkerProtocol.ts'
 import { parseEntryOffThread, parseOsuOffThread, unzipOffThread } from './oszOffThread.ts'
 
 /** 分块解压时，每一批"实际产出字节"（不是 zip 中央目录声明的字节，见下）的让出预算。
@@ -116,6 +116,8 @@ export interface BeatmapArchive {
 
 export interface LoadOszOptions {
   calculateStarRating?: StarRatingCalculator
+  /** 导入路径置真：归档里有名字只差大小写的条目就拒绝（`loadOszNarrow`，见 `assertNoCaseOnlyDuplicates`）。读已入库归档的路径不设。 */
+  rejectCaseOnlyDuplicates?: boolean
 }
 
 /**
@@ -137,7 +139,10 @@ async function unzipChunkedInThread(data: Uint8Array, shouldInclude: (name: stri
   const entryNames: string[] = []
   unzipSync(data, {
     filter: (file) => {
-      if (shouldInclude(file.name)) entryNames.push(file.name)
+      if (shouldInclude(file.name)) {
+        assertEntrySizeAllowed(file.name, file.originalSize) // 200 MiB 上限：还没 inflate 就拒绝（官方 `ZipArchiveReader.cs:36,58-60`）
+        entryNames.push(file.name)
+      }
       return false
     },
   })
@@ -412,6 +417,8 @@ export function archiveFromFiles(files: Map<string, Uint8Array>, whole: boolean)
  */
 export async function loadOszNarrow(fileData: ArrayBuffer, options: LoadOszOptions = {}): Promise<BeatmapArchive> {
   const data = new Uint8Array(fileData)
+  // 导入防御（ppy/osu PR 38792）：文件名只差大小写的归档拒绝导入。只在导入路径查（`rejectCaseOnlyDuplicates`），已入库的旧归档照常读。
+  if (options.rejectCaseOnlyDuplicates === true) assertNoCaseOnlyDuplicates(data)
 
   // 第一遍——只解压 .osu（与 .osb，体积很小），保证每个难度都能完整解析。走 unzipChunked 而不是
   // 一次性 unzipSync：.osu 本身通常很小，但 LOAD_OSZ_CHUNK_BYTES 文档里记录的两个真实病态 mania

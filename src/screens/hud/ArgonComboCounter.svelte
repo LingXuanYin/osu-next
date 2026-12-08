@@ -78,6 +78,8 @@
 <style>
   .combo {
     position: absolute;
+    /* #192：手机竖屏整块上抬（`--hud-combo-lift`，`ArgonHud.svelte`），不压歌曲进度的时间；`translate` 与内联的 `transform` 叠加，不改官方的定位。mania 的连击在中上，不抬。 */
+    translate: 0 calc(var(--hud-combo-lift, 0px) * -1);
     display: flex;
     flex-direction: column;
     align-items: flex-start;
@@ -85,14 +87,19 @@
   }
 
   .label {
-    margin-left: calc(var(--hud-u) * 2.5);
-    height: calc(var(--hud-u) * 12);
+    margin-left: calc(var(--hud-text-u, var(--hud-u)) * 2.5);
+    /* #192：手机竖屏有最小字号（`--hud-label-min`，`ArgonHud.svelte`）。 */
+    height: max(calc(var(--hud-text-u, var(--hud-u)) * 12), var(--hud-label-min, 0px));
     font-family: var(--font-family-base);
-    font-size: calc(var(--hud-u) * 12);
+    font-size: max(calc(var(--hud-text-u, var(--hud-u)) * 12), var(--hud-label-min, 0px));
     font-weight: 700;
-    line-height: calc(var(--hud-u) * 12);
+    line-height: max(calc(var(--hud-text-u, var(--hud-u)) * 12), var(--hud-label-min, 0px));
     color: var(--hud-accent-subtle);
     white-space: nowrap;
+  }
+
+  .combo[data-mode='mania'] {
+    translate: none;
   }
 
   /* `NumberContainer` 锚点 / 原点都是 TopLeft：缩放绕左上角。 */

@@ -1,11 +1,13 @@
 // #87 漫游台（Roam Stage）的纯逻辑：调谐抽屉的分段控件与过滤条件之间的映射、自动星级的折叠态、调谐摘要、卡片上只列真实存在的数值、
-// 本趟统计、开局 / 回程的路由判定。官方没有漫游，这一整屏都是有意偏离官方，见 #87；版式照选歌页的页脚语法（`SongSelect.svelte` 的 `.ss-footer`）。
+// 本趟统计、开局 / 回程的路由判定。官方没有漫游，这一整屏都是有意偏离官方，见 #87；页脚是与选歌页共用的底栏（`../footer/ScreenFooter.svelte`）。
 // 本文件不碰 DOM、不 import `.svelte`，单测在旁边（`roamStageModel.test.mts`）。
 
 import type { RulesetId } from '../../beatmap/types.ts'
 import { lnRatio } from '../../roam/filter.ts'
 import { isHandEndedRun, type RoamHistoryEntry } from '../../roam/history.ts'
+import type { ListingStatus } from '../../mirror/types.ts'
 import type { RoamCard, RoamFilters } from '../../roam/types.ts'
+import { fallbackCoverUrl, nextUntriedUrl } from '../../mirror/adapters.ts'
 
 // ---- 曲目时长：四段 ------------------------------------------------------------------------------------------------------
 export type DurationSegment = 'short' | 'mid' | 'long' | 'any'
@@ -240,8 +242,66 @@ export function starsOfSliderRange(range: { lower: number; upper: number }): rea
   return [range.lower, range.upper >= SLIDER_UNBOUNDED_UPPER ? null : range.upper]
 }
 
-// ---- 封面：舞台铺满全屏，取官方封面的大图 ---------------------------------------------------------------------------------
-/** 卡片封面（`covers/card.jpg`，400 × 140）换成同一集的 `covers/cover@2x.jpg`（1800 × 500）铺满舞台；不是官方 `card` 地址时原样返回。 */
-export function stageCoverUrl(cardUrl: string): string {
-  return cardUrl.replace(/\/covers\/card(@2x)?\.jpg(\?.*)?$/, '/covers/cover@2x.jpg$2')
+// ---- 封面：舞台铺满全屏，取能拿到的最大的图 ------------------------------------------------------------------------------
+/** 封面回退链要读的卡片字段。`local` 是 #199 本地曲库来源给的标记（`RoamSet.local`）。 */
+export interface StageCoverCard {
+  readonly setId: number
+  readonly coverUrl: string
+  readonly local?: true
 }
+
+/**
+ * #199：卡片元信息行里状态位置显示什么。本地曲库来的卡没有在线状态（`status` 只是占位的 `ranked`），显示「本地」：
+ * 「在线 + 本地」混排时，玩家要能看出这首不用下载、直接能玩。
+ */
+export function stageStatusKey(set: { readonly status: ListingStatus; readonly local?: true }): ListingStatus | 'local' {
+  return set.local === true ? 'local' : set.status
+}
+
+const OFFICIAL_CARD_COVER = /\/covers\/card(@2x)?\.jpg(\?.*)?$/
+
+/**
+ * #170 舞台封面的回退链（漫游台全屏铺满，卡片封面 `covers/card.jpg` 只有 400 × 140）：
+ *   1. 本地背景图（这一集已在库里、所选难度或集里第一个难度有背景时，`localUrl`；不联网，难度也对得上）；
+ *   2. 官方 `covers/fullsize.jpg`（谱面背景原图，不裁成横幅）；
+ *   3. 官方 `covers/cover@2x.jpg`（1800 × 500 的横幅）；
+ *   4. #122 的镜像背景图（`fallbackCoverUrl`，按集合号拼）。
+ * 卡片上的地址不是官方 `card` 形状时原样排在镜像背景图之前；空串跳过。失败的地址由调用方记下，`stageCoverUrl` 不再给（每个地址最多一次请求）。
+ * #199：本地曲库来的卡（`local`）只有第 1 项：「仅本地」不发任何网络请求；没有本地背景时链为空，舞台走没有封面的兜底（石墨底）。
+ */
+export function stageCoverCandidates(card: StageCoverCard, localUrl: string | null): string[] {
+  const urls: string[] = []
+  if (localUrl !== null && localUrl !== '') urls.push(localUrl)
+  if (card.local === true) return urls
+  if (OFFICIAL_CARD_COVER.test(card.coverUrl)) {
+    urls.push(card.coverUrl.replace(OFFICIAL_CARD_COVER, '/covers/fullsize.jpg$2'), card.coverUrl.replace(OFFICIAL_CARD_COVER, '/covers/cover@2x.jpg$2'))
+  } else if (card.coverUrl !== '') {
+    urls.push(card.coverUrl)
+  }
+  urls.push(fallbackCoverUrl(card.setId))
+  return urls
+}
+
+/** #170：舞台此刻该显示的封面地址（回退链里第一个还没失败过的，`nextUntriedUrl`）；全失败为 `null`，只剩石墨底。失败按地址记，地址里有集合号，换卡不用清、换回来也不重试。 */
+export function stageCoverUrl(card: StageCoverCard, localUrl: string | null, failed: ReadonlySet<string>): string | null {
+  return nextUntriedUrl(stageCoverCandidates(card, localUrl), failed)
+}
+
+/**
+ * #170：舞台封面的本地背景取哪一个文件。库里有这一集（按在线集合号认，同 `librarySetIdOf`）时，优先取卡片那个难度（在线难度号）的背景，
+ * 没有就取集里存储顺序第一个有背景的难度；库里没有、或集里一个背景都没有为 `null`。
+ */
+export function localBackgroundPick(
+  metas: readonly { readonly id: string; readonly sets: readonly { readonly beatmapSetId: number; readonly beatmapId: number; readonly backgroundFile: string | null }[] }[],
+  onlineSetId: number,
+  beatmapId: number,
+): { librarySetId: string; file: string } | null {
+  if (onlineSetId <= 0) return null
+  const meta = metas.find((m) => m.sets.some((d) => d.beatmapSetId === onlineSetId))
+  if (meta === undefined) return null
+  const picked = meta.sets.find((d) => d.beatmapId === beatmapId && d.backgroundFile) ?? meta.sets.find((d) => d.backgroundFile)
+  return picked?.backgroundFile ? { librarySetId: meta.id, file: picked.backgroundFile } : null
+}
+
+/** #192 U2：宿主（`RoamStage.svelte`）经 context 把根节点上的 `--ss-*` 变量串交给抽屉：竖屏的底部抽屉挂在 `document.body` 下，继承不到宿主的变量。 */
+export const ROAM_HOST_VARS = 'roam-host-vars'

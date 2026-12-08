@@ -38,6 +38,7 @@
 // 音量一律是**线性振幅** 0..1（对齐官方 BASS 语义，不做感知曲线映射：那会让「设置里显示 50%」与
 // 「判定/录像里听到的响度」对不上，也与官方数值不可比）。
 
+import { installGestureUnlock, preferPlaybackAudioSession, type UnlockableContext } from './gestureUnlock.ts'
 import { createMusicDuck, type DuckHandle, type DuckParameters, type MusicDuck } from './musicDuck.ts'
 
 /** 四个音量通道：官方 `AudioManager` 的 `Volume` / `VolumeTrack` / `VolumeSample`，加 latest 新增的 `OsuSetting.HitsoundVolume`（`OsuConfigManager.cs:106`）。 */
@@ -78,9 +79,6 @@ function clamp01(v: number): number {
 /** 音量变更的平滑时间常数（秒）。直接赋 `gain.value` 会在采样点上产生阶跃 → 可闻的「咔」声；
  *  `setTargetAtTime` 是指数趋近，10ms 的时间常数听感上是瞬时的。与 `AudioClock` 用同一个值。 */
 const VOLUME_RAMP_TAU = 0.01
-
-/** 触发 autoplay 解锁的手势事件。捕获阶段 + 内部自行摘除，只负责 `resume()`，不吞掉事件本身。 */
-const GESTURE_EVENTS = ['pointerdown', 'keydown', 'touchend'] as const
 
 /** 计时器替身的接口：`setInterval` / `clearInterval` 给轮询用，`setTimeout` 给 duck 的 `duckMomentarily` 到点恢复用。缺省用全局的，并且在调用时才解析，所以测试替换全局计时器照样生效。 */
 export interface AudioTimers {
@@ -275,6 +273,8 @@ export class AudioManager {
    * 16d：按住确认的音量压低（官方 `HoldToConfirmOverlay.cs:54-61`：`1 − progress × finalFillAlpha` 同时乘在 Tracks 与 Samples 的音量上，不走低通）。
    * `multiplier` 是这个乘数，1 = 不压低；逐帧调，瞬时赋值（官方每帧写绑定值，不补间）。音乐与音效都汇入 `masterGain`，所以在它之后串一个增益节点
    * （`masterGain → holdDim → destination`）就同时压住两者。节点第一次压低（乘数 < 1）时才建并挂上，从没用过就保持原拓扑。
+   * #158：官方后来把同一个乘数也加到游玩层混音器上（tag 2026.1204.0-tachyon `HoldToConfirmOverlay.cs:65`，ppy/osu #39279），让打击音也跟着变小；
+   * 本仓的打击音总线 `hitsoundGain` 汇入 `masterGain`，在压低节点上游，已经被压住，不需要另接。
    */
   setHoldDim(multiplier: number): void {
     const value = clamp01(multiplier)
@@ -335,7 +335,7 @@ export class AudioManager {
     this.#mixerEffectGain = mixerEffectGain
     this.#applyVolumes()
 
-    if (context.state !== 'running') this.#hookGesture()
+    this.#hookGesture(context)
     return { context, masterGain, musicGain, musicBusOut, effectGain, hitsoundGain, mixerEffectGain }
   }
 
@@ -411,19 +411,13 @@ export class AudioManager {
     }
   }
 
-  /** 首次创建时若 context 处于 suspended（页面还没有过用户手势），挂一组一次性手势监听。
+  /** 首次创建时装上手势解锁（#159：`gestureUnlock.ts`）：context 不在跑时挂一组手势监听，跑起来后摘掉，之后被挂起（iOS 来电、切后台）时再挂上。
    *  收在这一处，业务代码就不必各自复制一份 autoplay 解锁逻辑。 */
-  #hookGesture(): void {
+  #hookGesture(context: AudioContext): void {
     if (this.#gestureHooked || typeof window === 'undefined') return
     this.#gestureHooked = true
-    const unlock = (): void => {
-      void this.#context?.resume().catch(() => {})
-      if (this.#context?.state === 'running') detach()
-    }
-    const detach = (): void => {
-      for (const type of GESTURE_EVENTS) window.removeEventListener(type, unlock, true)
-    }
-    for (const type of GESTURE_EVENTS) window.addEventListener(type, unlock, true)
+    preferPlaybackAudioSession(window.navigator)
+    installGestureUnlock(window, context as unknown as UnlockableContext, typeof document === 'undefined' ? undefined : document)
   }
 }
 

@@ -1,7 +1,7 @@
 // #87：电台自动在游玩屏这一侧的判断——哪些局能开、F8 按中没有（含改键之后）、F8 过改键校验且同作用域不冲突、追帧（一次 30 秒全由自动判定、期间静音）。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { isWindowBlur, playScopeFor, radioAutoOnStart, radioAutoAtStart, radioAutoAvailability, radioAutoKeyHit, radioCatchUp, radioCatchingUp, radioSeekKeyAction, rewindFloorMs, rewindKeyAction, rewindTargetMs } from './radioAuto.ts'
+import { isWindowBlur, playScopeFor, radioAutoOnStart, radioAutoAtStart, radioAutoAvailability, radioAutoKeyHit, radioCatchUp, radioCatchingUp, radioWatchKeyAction, rewindFloorMs, rewindKeyAction, rewindTargetMs } from './radioAuto.ts'
 import { parseBeatmap } from '../beatmap/parser.ts'
 import { HitResult } from '../scoring/hitResult.ts'
 import { OsuRuleset } from '../modes/osu/OsuRuleset.ts'
@@ -130,30 +130,43 @@ test('#121 seek 键：缺省 ← / → 在 osu!、taiko、mania 是 seek；catch
     ['mania', 7],
   ] as const) {
     const playKeys = playKeysOf(mode, columns)
-    assert.equal(radioSeekKeyAction('arrowleft', new Set(['arrowleft']), {}, playKeys), 'seekReplayBackward', `${mode} ${columns}`)
-    assert.equal(radioSeekKeyAction('arrowright', new Set(['arrowright']), {}, playKeys), 'seekReplayForward', `${mode} ${columns}`)
+    assert.equal(radioWatchKeyAction('arrowleft', new Set(['arrowleft']), {}, playKeys), 'seekReplayBackward', `${mode} ${columns}`)
+    assert.equal(radioWatchKeyAction('arrowright', new Set(['arrowright']), {}, playKeys), 'seekReplayForward', `${mode} ${columns}`)
   }
   const catchKeys = playKeysOf('catch')
-  assert.equal(radioSeekKeyAction('arrowleft', new Set(['arrowleft']), {}, catchKeys), null)
-  assert.equal(radioSeekKeyAction('arrowright', new Set(['arrowright']), {}, catchKeys), null)
-  // 别的回放键（暂停、逐帧、快进）在实况里不接。
-  assert.equal(radioSeekKeyAction('space', new Set(['space']), {}, playKeysOf('osu')), null)
-  assert.equal(radioSeekKeyAction('comma', new Set(['comma']), {}, playKeysOf('osu')), null)
+  assert.equal(radioWatchKeyAction('arrowleft', new Set(['arrowleft']), {}, catchKeys), null)
+  assert.equal(radioWatchKeyAction('arrowright', new Set(['arrowright']), {}, catchKeys), null)
+  // 别的回放键（暂停、逐帧）在实况里不接。
+  assert.equal(radioWatchKeyAction('space', new Set(['space']), {}, playKeysOf('osu')), null)
+  assert.equal(radioWatchKeyAction('comma', new Set(['comma']), {}, playKeysOf('osu')), null)
+})
+
+test('#170 Shift 快进：电台自动在手时照观看局的回放键（缺省 Shift）；Shift 是这局的游玩键（catch 的冲刺）时留给游玩', () => {
+  for (const [mode, columns] of [
+    ['osu', 0],
+    ['taiko', 0],
+    ['mania', 4],
+  ] as const) {
+    assert.equal(radioWatchKeyAction('shift', new Set(['shift']), {}, playKeysOf(mode, columns)), 'fastForwardReplay', `${mode} ${columns}`)
+  }
+  assert.equal(radioWatchKeyAction('shift', new Set(['shift']), {}, playKeysOf('catch')), null)
+  const ffOverrides = { [globalOverrideKey('replay', 'fastForwardReplay')]: [chord('f')] }
+  assert.equal(radioWatchKeyAction('f', new Set(['f']), ffOverrides, playKeysOf('osu')), 'fastForwardReplay')
 })
 
 test('#121 seek 键按实际键位判：osu! 把左键改成 ←，← 就是游玩键；catch 把移动改成 A / D，← / → 回到 seek；seek 键自己改了也照新键', () => {
   const osuOverrides = { [rulesetOverrideKey({ ruleset: 'osu', variant: 1 }, 'leftButton')]: [chord('arrowleft'), chord('mouseleft')] }
-  assert.equal(radioSeekKeyAction('arrowleft', new Set(['arrowleft']), {}, playKeysOf('osu', 0, osuOverrides)), null)
-  assert.equal(radioSeekKeyAction('arrowright', new Set(['arrowright']), {}, playKeysOf('osu', 0, osuOverrides)), 'seekReplayForward')
+  assert.equal(radioWatchKeyAction('arrowleft', new Set(['arrowleft']), {}, playKeysOf('osu', 0, osuOverrides)), null)
+  assert.equal(radioWatchKeyAction('arrowright', new Set(['arrowright']), {}, playKeysOf('osu', 0, osuOverrides)), 'seekReplayForward')
   const catchOverrides = {
     // 槽位数照缺省（2 个）：少了会从缺省表补齐（`reconcileSlots`），← / → 又回来了。
     [rulesetOverrideKey({ ruleset: 'catch', variant: 1 }, 'moveLeft')]: [chord('z'), chord('a')],
     [rulesetOverrideKey({ ruleset: 'catch', variant: 1 }, 'moveRight')]: [chord('x'), chord('d')],
   }
-  assert.equal(radioSeekKeyAction('arrowleft', new Set(['arrowleft']), {}, playKeysOf('catch', 0, catchOverrides)), 'seekReplayBackward')
+  assert.equal(radioWatchKeyAction('arrowleft', new Set(['arrowleft']), {}, playKeysOf('catch', 0, catchOverrides)), 'seekReplayBackward')
   const seekOverrides = { [globalOverrideKey('replay', 'seekReplayForward')]: [chord('l')] }
-  assert.equal(radioSeekKeyAction('l', new Set(['l']), seekOverrides, playKeysOf('osu')), 'seekReplayForward')
-  assert.equal(radioSeekKeyAction('arrowright', new Set(['arrowright']), seekOverrides, playKeysOf('osu')), null)
+  assert.equal(radioWatchKeyAction('l', new Set(['l']), seekOverrides, playKeysOf('osu')), 'seekReplayForward')
+  assert.equal(radioWatchKeyAction('arrowright', new Set(['arrowright']), seekOverrides, playKeysOf('osu')), null)
 })
 
 test('#121 回退落点：max(第一个物件前的跳过落点, 此刻 − 10 秒)，不为负，不往前跳；没得退时为 null', () => {

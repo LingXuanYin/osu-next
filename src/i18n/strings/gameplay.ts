@@ -28,6 +28,8 @@ export const GameplayStrings = {
   // ---- 右下的「按住以暂停」按钮（官方 `HoldForMenuButton.cs:94-98`，字串 `UserInterfaceStrings.HoldForMenu` / `PressForMenu`，`UserInterfaceStrings.cs:180、:185`）----
   holdForMenu: msg('gameplay.hold_for_menu.hold', 'hold for menu'),
   pressForMenu: msg('gameplay.hold_for_menu.press', 'press for menu'),
+  /** #192：触屏游玩屏顶部的暂停钮（无障碍名）。 */
+  touchPause: msg('gameplay.touch.pause', 'Pause'),
 
   // ---- 恢复确认门（官方 `OsuResumeOverlay.cs:29` 的 `Click the orange cursor to resume`）----
   resumeMessage: msg('gameplay.resume.message', 'Click the orange cursor to resume'),
@@ -48,6 +50,8 @@ export const GameplayStrings = {
 
   // ---- 装配失败时游玩屏错误条与「谱面加载失败」通知里显示的异常（`LocalizedError`，见 `../localizedError.ts`；`message` 仍是英文）----
   errorReplayModeMismatch: msg('gameplay.errors.replay_mode_mismatch', 'replay.mode ({replayMode}) does not match beatmap.general.mode ({beatmapMode})'),
+  /** #160: an arcade replay recorded with another converter version would play back a different chart. */
+  errorReplayConverterMismatch: msg('gameplay.errors.replay_converter_mismatch', 'This {mode} replay was recorded with converter version {recorded}; this version converts with {current}, so it cannot be played back.'),
   errorTimeStretchWorker: msg('gameplay.errors.time_stretch_worker', 'Time-stretch worker error: {detail}'),
 }
 

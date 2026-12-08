@@ -131,6 +131,9 @@ export interface CatchObjectState extends CatchGameplayObject {
    *  载入谱面时算好。`null` = 沿用物件自己的取色：不开 SY，或者香蕉（SY 不染香蕉）。官方 SY 每帧把 `AccentColour` 覆盖成它（`:52-57`），
    *  所有读 `AccentColour` 的部件（果实、水滴、打击发光、盘上堆叠、连击数）都跟着它。 */
   accentTint: number | null
+  /** #158：判定那一刻的接盘位置（`judge()` 写入，判定撤销时清回 `null`）。Rotten Fruits 在接住（= 漏接）的那一刻、在这个位置留一个 Fail 态的残影
+   *  （官方 `CatchModRottenFruits.cs:65-68` 用 `catcherArea.Catcher.X`），渲染器读它；未判定为 `null`。 */
+  catcherXAtJudgement: number | null
 }
 
 export class CatchRuleset implements ModeRuleset {
@@ -238,6 +241,8 @@ export class CatchRuleset implements ModeRuleset {
   private moveInputLog: Array<{ timeMs: number; deliveredAtMs: number; action: CatchAction | 'position'; pressed: boolean; x?: number; glide?: CatchGlide | null }> = []
   /** 22g：Relax 开着（`CatchModRelax`）——接盘位置由鼠标给（`position` 事件），键盘不再动它（`input.ts` 在这个开关下不派发）。`loadBeatmap` 按 mods 写入。 */
   private relaxMouseControl = false
+  /** #158：Rotten Fruits（`CatchModRottenFruits`，tag 2026.1204.0-tachyon）开着——判定结果取反（接住 = 漏接，躲开 = 命中），冲刺目标在载入时清空。`loadBeatmap` 按 mods 写入。 */
+  private rottenFruitsOn = false
 
   /** 19i 段 B：产生当前状态的那串 `advance()` 调用时刻（去重，按调用顺序）。直播是逐帧积分接盘的（float 每帧舍入，
    *  见 `moveCatcher`），重放如果只在按键与判定事件处分段，同一段按住的移动会被一次性舍入，与直播差几个 float ulp。
@@ -252,6 +257,7 @@ export class CatchRuleset implements ModeRuleset {
     this.fall = catchFallModel(beatmap.difficulty.approachRate)
     const mods = options?.mods ?? []
     this.relaxMouseControl = mods.includes('RX')
+    this.rottenFruitsOn = mods.includes('RF')
 
     // 22b/U9 号：`CatchModHardRock.ApplyToBeatmapProcessor` 把 `catchProcessor.HardRockOffsets`
     // 置 true（`CatchModHardRock.cs:13-16`），转换链据此启用位置扰动（`convert.ts` 里已经实现，
@@ -260,9 +266,12 @@ export class CatchRuleset implements ModeRuleset {
     const converted = convertBeatmapToCatchObjects(beatmap, { hardRockOffsets: catchHardRockOffsetsForMods(mods, options?.modSettings) })
     const { legacyDrainObjects } = converted
     // 22f：MR 是 `IApplicableToBeatmap`（`CatchModMirror.cs:20-29`），在 HR 偏移（PostProcess）之后镜像；掉血用的顶层起止时间只有时刻，不随位置变。
-    const objects = mods.includes('MR') ? mirrorCatchObjects(converted.objects) : converted.objects
+    const mirrored = mods.includes('MR') ? mirrorCatchObjects(converted.objects) : converted.objects
+    // #158：RF 是 `IApplicableToBeatmap`（`CatchModRottenFruits.cs:34-40`、`:104-118`）：每个可接物件（含嵌套）`HyperDashTarget = null`——游玩里没有超级冲刺。
+    // 同时写的 `DistanceToHyperDash = 206` 只有难度计算读（游玩不读它），见 `src/difficulty/catch/calculator.ts`。与 MR 互不影响，先后无关。
+    const objects = this.rottenFruitsOn ? mirrored.map((o) => ({ ...o, hyperDashTarget: null })) : mirrored
     const syControlPoints = mods.includes('SY') ? beatmap.controlPoints : null
-    this.objects = objects.map((o) => ({ ...o, judged: false, result: null, judgedAtMs: null, catchAtMs: null, comboAtJudgement: null, accentTint: syControlPoints ? catchSynesthesiaTint(o.kind, o.time, syControlPoints) : null }))
+    this.objects = objects.map((o) => ({ ...o, judged: false, result: null, judgedAtMs: null, catchAtMs: null, comboAtJudgement: null, accentTint: syControlPoints ? catchSynesthesiaTint(o.kind, o.time, syControlPoints) : null, catcherXAtJudgement: null }))
     this.judgedCount = 0
     this.judgementStack = new JudgementStack()
 
@@ -761,6 +770,11 @@ export class CatchRuleset implements ModeRuleset {
     return this.relaxMouseControl
   }
 
+  /** #158：Rotten Fruits 开着。渲染器读它：不放盘、不出打击发光（`CatchModRottenFruits.cs:42-53`），物件换色与判定后的弹出动画（`:76-101`），接住时的 Fail 残影（`:65-68`）。 */
+  get rottenFruits(): boolean {
+    return this.rottenFruitsOn
+  }
+
   /** 39c 修复轮 6：渲染层消费——见 `catcherVisualDirectionState` 字段头注释。 */
   get catcherVisualDirection(): 1 | -1 {
     return this.catcherVisualDirectionState
@@ -930,10 +944,14 @@ export class CatchRuleset implements ModeRuleset {
     const halfCatchWidth = Math.fround(this.catchWidthHalf)
     const objectX = Math.fround(o.x)
     const canCatch = objectX >= Math.fround(catcherX - halfCatchWidth) && objectX <= Math.fround(catcherX + halfCatchWidth)
-    const result = canCatch ? o.maxResult : defaultMinResultFor(o.maxResult)
+    // #158：RF 的 `CheckPosition`（`CatchModRottenFruits.cs:59-73`）返回 `!caught`——接住给最低结果，躲开给最高结果。
+    // 下面所有读结果的地方（连击、掉血、发声、接盘动画态、冲刺）都照取反之后的结果走，与官方同一个 `JudgementResult` 一致。
+    const hit = this.rottenFruitsOn ? !canCatch : canCatch
+    const result = hit ? o.maxResult : defaultMinResultFor(o.maxResult)
 
     o.judged = true
     o.result = result
+    o.catcherXAtJudgement = catcherX
     this.judgedCount++
 
     const init: JudgementResultInit = {
@@ -1013,7 +1031,8 @@ export class CatchRuleset implements ModeRuleset {
     // 开始过冲刺，后判的这一个既不开始、也不清除。守卫为假时整段跳过，与官方一致。
     if (o.kind === 'fruit' || o.kind === 'droplet' || o.kind === 'banana') {
       if (this.lastHyperDashStartMsState !== trackTimeMs) {
-        if (canCatch && o.hyperDashTarget) {
+        // 官方 `Catcher.cs:249` 读的是 `result.IsHit`；RF 下冲刺目标都已清空（见 `loadBeatmap`），这一支不会走到。
+        if (hit && o.hyperDashTarget) {
           const timeDifference = o.hyperDashTarget.time - o.time
           // 19i 段 B：官方 `Catcher.cs:252` `double positionDifference = target.EffectiveX - X`：float 减，结果再提升成 double。
           const positionDifference = Math.fround(o.hyperDashTarget.x - this.catcherXState)
@@ -1036,6 +1055,7 @@ export class CatchRuleset implements ModeRuleset {
         o.judgedAtMs = null
         o.catchAtMs = null
         o.comboAtJudgement = null
+        o.catcherXAtJudgement = null
         this.judgedCount--
         this.hyperDashModifier = previousModifier
         this.hyperDashDirection = previousDirection

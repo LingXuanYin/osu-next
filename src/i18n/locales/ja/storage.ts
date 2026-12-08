@@ -21,8 +21,8 @@ export default {
   'storage.skin.load_failed': 'スキンを読み込めませんでした（{name}）：{reason}',
   'storage.skin.imported_one': 'スキン「{name}」をインポートしました',
   'storage.skin.imported_many': '{count} 個のスキンをインポートしました',
-  'storage.skin.click_to_use': '。クリックで使用',
   'storage.skin.click_to_use_named': '。クリックで「{name}」を使用',
+  'storage.skin.now_using': '。現在のスキンに切り替えました',
 
   'storage.reimport.duplicate': '{filename}：ライブラリにある譜面セットと内容がまったく同じため、スキップしました。スコアには影響しません。',
 

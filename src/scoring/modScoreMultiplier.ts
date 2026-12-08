@@ -247,6 +247,8 @@ export class CatchScoreMultiplierCalculator extends ScoreMultiplierCalculator {
     this.single('WD', 0.5);
     // Floating Fruits (1.0x) / Muted (1.0x) / No Scope (1.0x) / Moving Fast (1.0x)
     this.single('SY', 0.8);
+    // #158：Rotten Fruits（tag 2026.1204.0-tachyon 的 `CatchScoreMultiplierCalculator.cs:63`，官方写在 Fun 段里）。
+    this.single('RF', 0.1);
   }
 }
 

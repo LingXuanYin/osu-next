@@ -16,6 +16,7 @@
 // 回放缺失或放不下去时也能显示。命中事件（分布、UR、热力图）仍不存，仍由回放现算。旧记录没有这两个字段，不迁移。
 
 import type { RulesetId } from '../beatmap/types.ts'
+import type { ArcadeModeId } from '../arcade/core/types.ts'
 import type { ScoreRank } from '../scoring/rank.ts'
 
 export interface StoredScoreRecord {
@@ -50,4 +51,7 @@ export interface StoredScoreRecord {
   statistics?: Readonly<Record<string, number>>
   /** 48o：满分模拟计数，照官方 `ScoreInfo.MaximumStatistics`（结算页的「x / 满数」与可达最大连击用它）。同上，可选。 */
   maximumStatistics?: Readonly<Record<string, number>>
+  /** #160: the arcade mode this score was played in; `mode` then holds the source mode of the beatmap. Official records never have it
+   *  (no migration), and arcade records live in their own store (`src/arcade/scores/arcadeScoreStore.ts`). */
+  arcade?: ArcadeModeId
 }

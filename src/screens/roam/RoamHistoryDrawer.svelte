@@ -19,8 +19,10 @@
     onSave: (entry: RoamHistoryEntry) => void
     onRedownload: (entry: RoamHistoryEntry) => void
     onClose: () => void
+    /** #192 U2：竖屏底部抽屉开没开（宿主关上之后还留着它一会儿，收起动画走完），见 `RoamDrawer.svelte`。缺省开。 */
+    open?: boolean
   }
-  let { entries, localIds, cacheIds, savingIds, onReplay, onSave, onRedownload, onClose }: Props = $props()
+  let { entries, localIds, cacheIds, savingIds, onReplay, onSave, onRedownload, onClose, open = true }: Props = $props()
 
   const OUTCOME_TEXT: Record<RoamHistoryEntry['outcome'], () => string> = {
     played: () => t(RoamStrings.historyPlayed),
@@ -36,7 +38,7 @@
     e.outcome === 'assisted' && e.assist ? t(RoamStrings.historyAssist, { human: e.assist.humanJudged, total: e.assist.total, accuracy: formatAccuracy(e.assist.humanAccuracy) }) : null
 </script>
 
-<RoamDrawer title={t(RoamStrings.tripLog)} testid="roam-history" {onClose}>
+<RoamDrawer title={t(RoamStrings.tripLog)} testid="roam-history" {onClose} {open}>
   {#if entries.length === 0}
     <p class="rh-empty">{t(RoamStrings.historyEmpty)}</p>
   {:else}
@@ -163,5 +165,18 @@
   .rh-action:disabled {
     color: var(--text-muted);
     cursor: default;
+  }
+
+  /* #192 U2：竖屏底部抽屉（`RoamDrawer.svelte` 的 `.rs-sheet`）里记录的动作是带下划线的文字钮：点击热区（`::after`）向外扩到 44 × 44，版面不变。 */
+  :global(.rs-sheet) .rh-action {
+    position: relative;
+  }
+  :global(.rs-sheet) .rh-action::after {
+    content: '';
+    position: absolute;
+    top: min(0px, calc((100% - 44px) / 2));
+    bottom: min(0px, calc((100% - 44px) / 2));
+    left: min(0px, calc((100% - 44px) / 2));
+    right: min(0px, calc((100% - 44px) / 2));
   }
 </style>

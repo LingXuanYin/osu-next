@@ -3,6 +3,8 @@
 // 单例在模块加载时构造，但构造不碰 DOM 以外的东西；`document` 只在宿主方法里与初始的窗口聚焦状态里读。
 import { CursorDisplay, type CursorDisplayHost } from './cursorDisplay.ts'
 import { uiSounds } from '../audio/ui/uiSounds.ts'
+import { SETTINGS_SCHEMA } from '../settings/schema.ts'
+import { getSetting } from '../settings/store.ts'
 
 /** 会占着输入焦点的 `<input>` 类型（点在这些上面时键盘输入归它，官方 `FocusedDrawable != null` 的对应）；复选框、滑块、按钮不算。 */
 const TEXT_ENTRY_INPUT_TYPES: ReadonlySet<string> = new Set(['text', 'search', 'url', 'tel', 'email', 'password', 'number'])
@@ -24,4 +26,6 @@ const domHost: CursorDisplayHost = {
 export const cursorDisplay = new CursorDisplay(domHost, {
   windowActive: typeof document === 'undefined' ? true : document.hasFocus(),
   playTap: (tap) => uiSounds.play({ sample: 'cursorTap', pitch: tap.pitch, volume: tap.volume, pan: tap.pan, tag: 'cursor-tap' }),
+  // #159：触屏来源时菜单光标是否仍显示（官方 `GameplayCursorDuringTouch`，`GlobalCursorDisplay.cs:60`）。
+  showDuringTouch: () => getSetting(SETTINGS_SCHEMA.gameplayCursorDuringTouch),
 })

@@ -86,7 +86,12 @@ export const fallbackCoverUrl = (setId: number): string => channelUrl(`https://o
 /** #122：一张卡片下一个该试的封面地址。先官方（卡片上的 `coverUrl`，空串跳过），再回退地址；`failed` 是已经加载失败的地址。
  *  两个都失败返回 `null`（显示无封面的样子）：每个封面最多两次请求，不循环、不定时重试。 */
 export function nextCoverUrl(card: { readonly setId: number; readonly coverUrl: string }, failed: ReadonlySet<string>): string | null {
-  for (const url of [card.coverUrl, fallbackCoverUrl(card.setId)]) if (url !== '' && !failed.has(url)) return url
+  return nextUntriedUrl([card.coverUrl, fallbackCoverUrl(card.setId)], failed)
+}
+
+/** #122 / #170：回退链里下一个该试的地址：按顺序取第一个非空、还没失败过的；都试过了为 `null`。每个地址最多一次请求，不循环、不定时重试。 */
+export function nextUntriedUrl(candidates: readonly string[], failed: ReadonlySet<string>): string | null {
+  for (const url of candidates) if (url !== '' && !failed.has(url)) return url
   return null
 }
 

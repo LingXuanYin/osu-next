@@ -98,6 +98,11 @@ test('右下元素组的抬高：旧版布局、不在场的计数器不抬；�
   assert.equal(bottomRightLiftUnits({ family: 'builtin', visible: true, placement: topLeft, shown: true }), 0)
 })
 
+test('右下元素组的抬高：默认位置上换成 Flow 按键计数器（#158，设置「按键计数器样式」）时按它的高 200 抬（FlowKeyCounterDisplay.cs:32-47）', () => {
+  assert.equal(bottomRightLiftUnits({ family: 'builtin', visible: true, placement: null, shown: true, height: 200 }), 66 + 200)
+  assert.equal(bottomRightLiftUnits({ family: 'builtin', visible: true, placement: null, shown: false, height: 200 }), 66)
+})
+
 // ---- 控制器 ----
 
 interface Rig {

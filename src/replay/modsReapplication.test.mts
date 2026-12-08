@@ -25,6 +25,7 @@ import { ReplayPlayer } from './player.ts'
 import { HitResult } from '../scoring/hitResult.ts'
 import { ScoreRank } from '../scoring/rank.ts'
 import { deserializeSelectedModSettings, withSelectedModSetting } from '../mods/modSettings.ts'
+import { modRulesetOf } from '../modes/playMode.ts'
 
 function nomodBeatmap() {
   return parseBeatmap(
@@ -107,7 +108,7 @@ test('22i：录制写 modSettings（只写非默认值），解码后还原，�
   const replay = recorder.finish()
   assert.deepEqual(replay.modSettings, { DT: { speed_change: 1.2 } }, 'HD 全默认不写；DT 只写非默认的 speed_change')
   const decoded = decodeReplay(encodeReplay(replay))
-  const restored = deserializeSelectedModSettings(decoded.mode, decoded.modSettings)
+  const restored = deserializeSelectedModSettings(modRulesetOf(decoded.mode), decoded.modSettings)
   assert.equal(clockRateForMods(decoded.mods, restored), 1.2)
 })
 
@@ -115,5 +116,5 @@ test('22i：设置全默认时回放不带 modSettings 字段；旧回放（没�
   const replay = createReplayRecorder('osu', ['DT'], {}).finish()
   assert.equal('modSettings' in replay, false)
   const decoded = decodeReplay(encodeReplay(replay))
-  assert.equal(clockRateForMods(decoded.mods, deserializeSelectedModSettings(decoded.mode, decoded.modSettings)), 1.5)
+  assert.equal(clockRateForMods(decoded.mods, deserializeSelectedModSettings(modRulesetOf(decoded.mode), decoded.modSettings)), 1.5)
 })

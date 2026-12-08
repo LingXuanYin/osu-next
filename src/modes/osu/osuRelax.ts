@@ -8,6 +8,10 @@
 //   · 左右键轮流：按下时用 `wasLeft ? 左 : 右`、随后翻转（`:134-139,172-176`），初值 `false`，所以第一下是右键；
 //   · 松开是把整个按键状态清空（`PressHandler.HandleRelease` 应用空状态，`:178-181`），对应这里先 `actionUp` 再合并 `up`。
 // 回放里不再自己点（`:75-76`）：调用方只在实况游玩时创建它。
+//
+// #158：Perfect Timing（官方 `OsuModRelax.cs:25-26`，tag 2026.1204.0-tachyon，ppy/osu #34350）。打开时探针改成「只在跨过开始时刻的那一帧点击」，
+// 它要上一帧的时刻：官方的 `lastProcessTime` 是 mod 的字段，初值 0（C# double 缺省，`:40`），每帧 `Update` 末尾写成这一帧的时刻（`:130`）。
+// 这里同样由状态机持有，关着时交给探针 `null`。
 
 import type { OsuInputEvent } from './OsuRuleset.ts'
 
@@ -19,17 +23,29 @@ export interface RelaxProbeResult {
   readonly requiresHold: boolean
 }
 
-export type RelaxProbe = (timeMs: number, x: number, y: number) => RelaxProbeResult
+/** #158：Perfect Timing 打开时探针要的上一帧时刻（官方 `lastProcessTime`）；关着为 `null`。 */
+export interface RelaxPerfectTiming {
+  readonly lastProcessTimeMs: number
+}
+
+export type RelaxProbe = (timeMs: number, x: number, y: number, perfectTiming: RelaxPerfectTiming | null) => RelaxProbeResult
 
 export class OsuRelax {
   private isDown = false
   private wasLeft = false
   private lastStateChangeMs = 0
   private heldAction: 'primary' | 'secondary' | null = null
+  private readonly perfectTiming: boolean
+  /** 官方 `lastProcessTime`（`OsuModRelax.cs:40`）：初值 0，每次 `step` 末尾写成这一帧的时刻。 */
+  private lastProcessTimeMs = 0
+
+  constructor(options: { readonly perfectTiming?: boolean } = {}) {
+    this.perfectTiming = options.perfectTiming ?? false
+  }
 
   step(timeMs: number, cursor: { x: number; y: number }, probe: RelaxProbe): OsuInputEvent[] {
     const events: OsuInputEvent[] = []
-    const { requiresHit, requiresHold } = probe(timeMs, cursor.x, cursor.y)
+    const { requiresHit, requiresHold } = probe(timeMs, cursor.x, cursor.y, this.perfectTiming ? { lastProcessTimeMs: this.lastProcessTimeMs } : null)
 
     const changeState = (down: boolean): void => {
       if (this.isDown === down) return
@@ -55,6 +71,7 @@ export class OsuRelax {
     if (requiresHold) changeState(true)
     else if (this.isDown && timeMs - this.lastStateChangeMs > RELAX_KEY_UP_DELAY_MS) changeState(false)
 
+    this.lastProcessTimeMs = timeMs
     return events
   }
 }

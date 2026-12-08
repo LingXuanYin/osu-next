@@ -6,7 +6,8 @@
 import type { KvStore } from '../storage/kvStore.ts'
 import type { StoredBeatmapSetMeta } from '../storage/library.ts'
 import { listAllScores, type ScoreStore } from './scoreStore.ts'
-import { scoresOfDifficulty } from './scoresOfDifficulty.ts'
+import { scoresOfDifficultyFor } from '../arcade/scores/arcadeScoreStore.ts'
+import type { PlayModeId } from '../modes/playMode.ts'
 import { filterScoresBySelectedMods } from './scoreModFilter.ts'
 import { SETTINGS_SCHEMA } from '../settings/schema.ts'
 import { getSetting } from '../settings/store.ts'
@@ -20,12 +21,13 @@ export interface LeaderboardHistoryDeps {
 
 export async function loadLeaderboardHistory(
   deps: LeaderboardHistoryDeps,
-  input: { setId: string; difficultyFilename: string; mods: readonly string[] },
+  input: { setId: string; difficultyFilename: string; mods: readonly string[]; playMode?: PlayModeId },
 ): Promise<StoredScoreRecord[]> {
   const [meta, allScores] = await Promise.all([deps.library.get(input.setId), listAllScores(deps.scores)])
   const filterBySelectedMods = getSetting(SETTINGS_SCHEMA.selectedModsFilter)
   const diff = meta?.sets.find((d) => d.difficultyFilename === input.difficultyFilename)
   if (!diff) return []
-  const listed = scoresOfDifficulty(allScores, diff)
+  // #160: an arcade run lists its own arcade board (`deps.scores` is then the arcade store); official runs are unchanged.
+  const listed = scoresOfDifficultyFor(input.playMode ?? diff.mode, allScores, diff)
   return filterBySelectedMods ? filterScoresBySelectedMods(listed, input.mods) : listed
 }

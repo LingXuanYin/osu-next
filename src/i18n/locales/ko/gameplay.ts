@@ -17,6 +17,7 @@ export default {
 
   'gameplay.hold_for_menu.hold': '길게 눌러 메뉴',
   'gameplay.hold_for_menu.press': '눌러서 메뉴',
+  'gameplay.touch.pause': '일시 정지',
 
   'gameplay.resume.message': '주황색 커서를 클릭해 계속하세요',
   'gameplay.resume.cursor_label': '클릭하여 플레이 재개',
@@ -31,5 +32,6 @@ export default {
   'gameplay.break.grade': '등급',
 
   'gameplay.errors.replay_mode_mismatch': 'replay.mode ({replayMode})와 beatmap.general.mode ({beatmapMode})가 일치하지 않습니다',
+  'gameplay.errors.replay_converter_mismatch': '이 {mode} 리플레이는 변환 버전 {recorded}로 기록되었습니다. 현재 버전은 {current}이므로 재생할 수 없습니다.',
   'gameplay.errors.time_stretch_worker': '타임 스트레치 worker 오류: {detail}',
 } satisfies TranslationTable

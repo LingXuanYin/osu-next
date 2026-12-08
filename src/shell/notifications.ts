@@ -179,6 +179,15 @@ function forwardToPanel(forwarded: readonly NotificationItem[]): void {
 }
 
 /**
+ * #192：手机顶部横幅上滑收起——提前做一次「到期转走」：卡离开托盘、进面板（官方 `NotificationOverlayToastTray.cs:132` 的 `forwardNotification`），
+ * 不算关闭（不播收起音、不执行点击动作），进行中的进度卡也不会被取消（取消只走 × 与非左键，`requestClose`）。不在托盘里的 id 是安全的空操作。
+ */
+export function forwardToast(id: string): void {
+  const item = items.get(id)
+  if (item) forwardToPanel([item])
+}
+
+/**
  * 面板里的条目上限。**有意偏离官方**：官方 `NotificationOverlay` 的分区不设上限，一个长会话里面板可以一直长；本仓的面板只在内存里、随会话存在，
  * 设个上限免得导入大量谱面、反复报错时无限增长。超出时先丢最早的、已经结束的（进行中的进度卡不丢：丢了它，任务就没处显示、也取消不了）。
  */

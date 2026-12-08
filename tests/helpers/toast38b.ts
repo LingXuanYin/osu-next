@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test'
 import { buildMenuBackgroundOsk, buildMenuTestOsu, buildMenuTestOsz, toneWav } from './menu05b'
-import { importSkinFileInSettingsNoSwitch } from './skinImport'
+import { importSkinFileInSettingsAwaitCard } from './skinImport'
 
 // 38b 号票（DEBTS D85）：通知 toast 的到期规则与点击——端到端的共用零件。
 // 官方出处（`../ppy-osu-ref/osu` @ pinned-b11b274d）：
@@ -132,8 +132,8 @@ export function oldLawRemovalMs(t0: number, intervals: ReadonlyArray<readonly [n
 
 // ---- 从真实入口造卡片 ----------------------------------------------------------------------------
 
-/** 真实入口之一：设置页导入 `.osk` ⇒ `SettingsScreen.svelte` `handleSkinFileChange` 发一条「已导入皮肤「名字 (作者)」，点击使用」info 卡（12000ms）。
- *  导入只进库、不切换，点这张卡才切；这里要的是「这张卡一直在」，所以用 `importSkinFileInSettingsNoSwitch`，不点它。
+/** 真实入口之一：设置页导入 `.osk` ⇒ `SettingsScreen.svelte` `handleSkinFileChange` 切到它、发一条「已导入皮肤「名字 (作者)」，已切换为当前皮肤」info 卡（12000ms，#170）。
+ *  这里要的是「这张卡一直在」，所以用 `importSkinFileInSettingsAwaitCard`，不碰它。
  *  `skinNames` 是皮肤名，上传的文件名是 `名字.osk`。`.osk` 里没有 `skin.ini`，名字取文件名去掉 `.osk`（官方 `SkinImporter.cs:137`、`:143`），
  *  所以卡片文本里是「名字」、不带 `.osk`（39l 之前是带扩展名的整个文件名；2026-11 门禁 38b 8 条红的原因）；每张卡用不同的名字区分，
  *  同样的字节、不同的名字在库里也是两条（判重的键含名字，`skinIdentityKey`）。同一次打开设置页连导几个，最后关掉设置页回到选歌页
@@ -143,7 +143,7 @@ export async function importSkinCards(page: Page, skinNames: readonly string[]):
   await page.getByTestId('toolbar-settings').click()
   await page.getByTestId('settings-screen').waitFor({ state: 'visible' })
   for (const skinName of skinNames) {
-    await importSkinFileInSettingsNoSwitch(page, buildMenuBackgroundOsk(), `${skinName}.osk`)
+    await importSkinFileInSettingsAwaitCard(page, buildMenuBackgroundOsk(), `${skinName}.osk`)
     await expect(page.getByTestId('notification-item').filter({ hasText: `已导入皮肤「${skinName} (Unknown)」` })).toBeVisible({ timeout: 10_000 })
   }
   const close = page.getByTestId('settings-close')

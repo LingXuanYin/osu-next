@@ -109,6 +109,7 @@ import { getSkinTextureScale, CATCH_SKIN_ELEMENTS, CATCHER_ELEMENT_NAMES, skinTe
 import type { ComposedSkin } from '../../skin/import/ComposedSkin.ts'
 import { nextInt } from './statelessRng.ts'
 import { Easing, applyEasing } from '../../storyboard/easing.ts'
+import { rottenFruitsAfterImageScale, rottenFruitsLook, rottenFruitsRotationTargetDeg, type RottenFruitsLook } from './rottenFruitsLook.ts'
 import { catchHdAlpha, flashlightShapeOf, flashlightSmoothness, visibilityIsBreakTime, type VisibilityConfig } from '../../mods/visibility.ts'
 import { FlashlightField } from '../shared/flashlightField.ts'
 import { FlashlightSizeDriver } from '../shared/flashlightDriver.ts'
@@ -621,6 +622,9 @@ export interface CatcherTrailEntry {
   readonly direction: 1 | -1
   readonly state: CatcherAnimationState
   readonly animation: CatcherTrailAnimationKind
+  /** #158：官方 `CatcherTrailEntry.Scale` 不是接盘 `BodyScale` 的那一种（Rotten Fruits 的 Fail 残影，`CatchModRottenFruits.cs:65-68`）：
+   *  取代 `catcherScale(CS)` 的缩放量值；不写就是接盘本来的缩放。 */
+  readonly bodyScale?: number
 }
 
 /** `CatcherArea.cs:113` `const double trail_generation_interval = 16`。 */
@@ -1099,8 +1103,10 @@ export interface CatchObjectsSnapshot {
     rotation: number
     canvasX: number
     canvasY: number
-    /** `container.scale.x`（= `transform.scale`，谱面单位 → 画布 px）。 */
+    /** `container.scale.x`（= `transform.scale`，谱面单位 → 画布 px；#158 Rotten Fruits 判定后再乘弹出的倍数）。 */
     scale: number
+    /** #158：外层 `container.tint`（Rotten Fruits 的米褐色 / 红；不开时白）。 */
+    tint: number
   } & CatchPieceSnapshot)[]
   plate: ({ timeMs: number; judgedAtMs: number | null; kind: CatchObjectState['kind']; isHyperDashFruit: boolean; visible: boolean; alpha: number; canvasX: number; canvasY: number; scale: number; rotation: number } & CatchPieceSnapshot)[]
   dropped: ({ timeMs: number; judgedAtMs: number | null; isHyperDashFruit: boolean; kind: CatchObjectState['kind']; animation: 'drop' | 'explode'; startTimeMs: number; visible: boolean; alpha: number; canvasX: number; canvasY: number; scale: number; rotation: number } & CatchPieceSnapshot)[]
@@ -1597,6 +1603,7 @@ export class CatchPlayfieldRenderer implements ModeRenderer {
           canvasX: v.container.position.x,
           canvasY: v.container.position.y,
           scale: v.container.scale.x,
+          tint: v.container.tint,
           ...pieceOf(v),
         })),
         plate: [...this.plateAssigned].map(([e, v]) => ({ timeMs: e.sourceObject.time, judgedAtMs: e.sourceObject.judgedAtMs, kind: e.kind, isHyperDashFruit: e.isHyperDashFruit, visible: v.container.visible, alpha: v.container.alpha, canvasX: v.container.position.x, canvasY: v.container.position.y, scale: v.container.scale.x, rotation: v.container.rotation, ...pieceOf(v) })),
@@ -1717,9 +1724,20 @@ export class CatchPlayfieldRenderer implements ModeRenderer {
   /** 22g：Relax 开着（`CatchRuleset.relaxMouse`）——`toModelInput` 把鼠标位置当接盘位置。每次 `render` 从 ruleset 读，游玩屏不需要认识它。 */
   private relaxMouse = false
 
+  /** #158：Rotten Fruits 开着（`CatchRuleset.rottenFruits`），每次 `render` 从 ruleset 读。开着时：物件换色、判定后弹出 500 ms（`rottenFruitsLook.ts`），
+   *  不放盘、不出打击发光（`CatchModRottenFruits.cs:42-53`），接住（= 漏接）时留 Fail 残影（`:65-68`）。 */
+  private rottenFruits = false
+  /** #158：每次判定抽一次的旋转目标（官方 `RNG.NextSingle(-50, 50)`，不带种子，`:95`）；判定时刻变了（seek 后重新判定）就重抽。 */
+  private readonly rottenFruitsRotation = new WeakMap<CatchObjectState, { readonly judgedAtMs: number; readonly deg: number }>()
+  /** #158：已经留过 Fail 残影的物件；判定被撤销时移出。 */
+  private readonly rottenFruitsTrailSpawned = new Set<CatchObjectState>()
+  /** #158：按顶层物件序号（`indexInBeatmap`）分组的物件，`objects` 换了才重建。果汁流 / 香蕉雨的嵌套物件是它们的孩子（颜色相乘、随父物件淡出）。 */
+  private rottenFruitsGroups: { readonly source: readonly CatchObjectState[]; readonly byIndex: Map<number, CatchObjectState[]> } | null = null
+
   render(ruleset: ModeRuleset, trackTimeMs: number): void {
     const catchRuleset = ruleset as CatchRuleset
     this.relaxMouse = catchRuleset.relaxMouse
+    this.rottenFruits = catchRuleset.rottenFruits
     const objects = catchRuleset.objectStates
     this.lastObjects = objects
     this.lastFailTrackTimeMs = trackTimeMs
@@ -1737,7 +1755,9 @@ export class CatchPlayfieldRenderer implements ModeRenderer {
       // 判定时刻取 `judgedAtMs`（检测到判定的那一刻），不取物件名义时刻 `o.time`：暂停态 seek 按 1000/60 ms 分步推进，二者可差一帧。
       const judgedAtMs = o.judged ? (o.judgedAtMs ?? o.time) : null
       // D65：命中判定瞬间从下落层消失（盘上的缩小副本由 `updateCatchStackAndDrops` 另画）；漏接从判定瞬间起 250 ms 线性淡出，期间继续下落。
-      let visible = hitStateVisible(appearAt, judgedAtMs, isHitResult(o), trackTimeMs)
+      // #158：Rotten Fruits 下命中与漏接都在判定后再画 500 ms（官方 `FadeIn()` 盖掉默认的消失 / 淡出，`Expire()` 定在动画结束），见 `rottenFruitsLook.ts`。
+      const rf = this.rottenFruits ? this.rottenFruitsLookOf(objects, o, judgedAtMs, trackTimeMs) : null
+      let visible = rf ? trackTimeMs >= appearAt && rf.visible : hitStateVisible(appearAt, judgedAtMs, isHitResult(o), trackTimeMs)
       // 保护（2a 报告 §4）：未判定的物件超过 `o.time + MISS_FADE_MS` 仍不渲染——seek 竞态或 ruleset 落后于时钟时不残留下落物。
       if (judgedAtMs === null && trackTimeMs > o.time + MISS_FADE_MS) visible = false
       if (!visible) continue
@@ -1749,7 +1769,7 @@ export class CatchPlayfieldRenderer implements ModeRenderer {
         this.assigned.set(o, visual)
       }
 
-      this.updateVisual(visual, o, trackTimeMs, transform, circleSize, fall)
+      this.updateVisual(visual, o, trackTimeMs, transform, circleSize, fall, rf)
       // 21e 1b-A2：物件自己的画面（`placeVisual` 写完位置、缩放、旋转）更新完之后再套掉落。
       if (this.failBook.active) this.applyFailDrop(visual, o, trackTimeMs, transform, fall)
     }
@@ -1768,6 +1788,7 @@ export class CatchPlayfieldRenderer implements ModeRenderer {
     // （Pixi 容器 tint 逐层相乘，子节点自己的 combo 色不动），Argon 与 `.osk` 两条路径共用。
     this.plateStackLayer.tint = catcherTint
     this.hitExplosionLayer.tint = catcherTint
+    if (this.rottenFruits) this.spawnRottenFruitsTrails(objects, circleSize)
     this.updateAndRenderTrails(catchRuleset, transform, trackTimeMs)
     this.updateCatchStackAndDrops(catchRuleset, transform, trackTimeMs)
     this.updateComboCounter(catchRuleset, transform, trackTimeMs)
@@ -2038,19 +2059,29 @@ export class CatchPlayfieldRenderer implements ModeRenderer {
     transform: { originX: number; originY: number; scale: number },
     circleSize: number,
     fall: CatchFallModel,
+    rf: RottenFruitsLook | null = null,
   ): void {
     // 19f 裁定 B：位置不封顶、没有 `judged` 钳位——漏接物件照官方（`ConstantScrollAlgorithm`）在淡出期间继续往下落；19h 裁定 2：也没有下限钳位。
     const pos = toCanvas(transform, o.x, catchFallY(o.time, trackTimeMs, fall))
     // D65（19f 裁定 A）：官方 Miss = `FadeOut(250).RotateTo(Rotation * 2, 250, Easing.Out)`，外层 `Rotation` 恒为 0，`RotateTo` 是空操作，
     // 实际只有 250 ms 线性淡出；Hit = 零时长 `FadeOut()`（本帧已不在下落层，见 `render()` 的 `hitStateVisible`）。外层旋转恒为 0。
     // 22h-2：HD 乘 `catchHdAlpha`（`CatchModHidden.cs:55-59`；每个物件用自己的 StartTime，P 取下落模型的 `timePreemptMs`，19h）。非 HD 不乘。
-    const alpha = hitStateAlpha(o.judged ? (o.judgedAtMs ?? o.time) : null, isHitResult(o), trackTimeMs) * (this.visibility.hidden ? catchHdAlpha(trackTimeMs, o.time, fall.timePreemptMs) : 1)
+    const hdAlpha = this.visibility.hidden ? catchHdAlpha(trackTimeMs, o.time, fall.timePreemptMs) : 1
+    // #158：Rotten Fruits 判定后的 `FadeIn()`（`CatchModRottenFruits.cs:86`）把这一刻之前排下的 alpha 变换（命中消失、漏接淡出、HD 淡出）都盖掉，之后只剩父物件的淡出。
+    const rfJudged = rf !== null && o.judged && o.judgedAtMs !== null && trackTimeMs >= o.judgedAtMs
+    const alpha = rf ? rf.alpha * (rfJudged ? 1 : hdAlpha) : hitStateAlpha(o.judged ? (o.judgedAtMs ?? o.time) : null, isHitResult(o), trackTimeMs) * hdAlpha
 
     // 19f-b（裁定 D）：外层变换（倾斜 / 自旋 / 香蕉缩放旋转）在 `scaler` 上，与皮肤无关，两条路径都做。
     // 进度原点是 `S − P`（19h 裁定 3，`catchOuterTransform.ts` 头注释）；漏接物件的 `isHit` 为 false ⇒ 香蕉进度不封顶、继续外推。
     const outer = outerTransformAt(o.kind, o.time, csScaleNoFudge(circleSize), trackTimeMs, fall.timePreemptMs, o.judged && isHitResult(o))
     const rotationRad = (outer.rotationDeg * Math.PI) / 180
-    placeVisual(visual, pos.x, pos.y, transform.scale, 0, alpha, rotationRad, outer.scaleMultiplier)
+    // #158：Rotten Fruits 的外层缩放与旋转在物件 drawable 自己身上（`ScalingContainer` 外面），颜色也是；不开时缩放 1、旋转 0、白色。
+    placeVisual(visual, pos.x, pos.y, transform.scale * (rf ? rf.scale : 1), rf ? (rf.rotationDeg * Math.PI) / 180 : 0, alpha, rotationRad, outer.scaleMultiplier)
+    const tint = rf ? rf.tint : 0xffffff
+    if (visual.container.tint !== tint) {
+      visual.container.tint = tint
+      visual.addContainer.tint = tint
+    }
 
     applyLook(
       visual,
@@ -2277,8 +2308,9 @@ export class CatchPlayfieldRenderer implements ModeRenderer {
 
         // 22h-2：官方 `Catcher.cs:220-221` `if (CatchFruitOnPlate) placeCaughtObject(...)`——HD 时不放盘，随之也没有 droplet 弹开、
         // 没有清盘后的掉落与炸开；下面的打击发光（`Catcher.cs:223-224`）不受影响，照常生成。
-        if (!this.catchFruitOnPlate) {
-          // HD：不 push 到 plateEntries / droppedEntries。
+        // #158：Rotten Fruits 也不放盘（`CatchModRottenFruits.cs:47` `CatchFruitOnPlate = false`）。
+        if (!this.catchFruitOnPlate || this.rottenFruits) {
+          // HD / RF：不 push 到 plateEntries / droppedEntries。
         } else if (o.kind === 'droplet' || o.kind === 'tinyDroplet') {
           // Droplet/TinyDroplet 放盘后立即弹开（两者共用 CaughtDroplet.StaysOnPlate=>false，
           // 见上面 isCatchable 头注释的订正）。
@@ -2314,7 +2346,8 @@ export class CatchPlayfieldRenderer implements ModeRenderer {
         // tinyDroplet → 连击色（Droplet 未覆盖 `GetComboColour`）。
         // 69：设置「命中光效」（`Catcher.cs:172` 绑 `OsuSetting.HitLighting`，`:223` `if (hitLighting.Value) addLighting(...)`）每次命中读一次：
         // 关着就不生成；只影响之后的命中，已经生成的条目照常放完（条目在这里生成，生成后不再回头问设置）。
-        if (getSetting(SETTINGS_SCHEMA.hitLighting)) {
+        // #158：Rotten Fruits 把打击发光容器整个拿掉（`CatchModRottenFruits.cs:52` `HitExplosionContainer.Expire()`）。
+        if (!this.rottenFruits && getSetting(SETTINGS_SCHEMA.hitLighting)) {
           const colourTint = texturedKindColour(o.kind, o, o.time, o.accentTint)
           const lightingEntry: CatchHitLightingEntry = {
             sourceObject: o,
@@ -2701,6 +2734,62 @@ export class CatchPlayfieldRenderer implements ModeRenderer {
     this.hitLightingFreePool.push(visual)
   }
 
+  /** #158：Rotten Fruits 下一个物件此刻的样子（`rottenFruitsLook.ts`）。嵌套物件 = 果汁流 / 香蕉雨的孩子：香蕉，或与别的物件同属一个顶层物件。
+   *  父物件的判定时刻取「同组物件全部判定完」的那一刻（组里最晚的判定时刻）。果汁流的结束时刻就是尾果的时刻，两者一致；
+   *  香蕉雨的结束时刻（转盘的结束时刻）可能比最后一根香蕉晚不到一个间隔（≤ 100 ms，`convert.ts` 的 `spacing`），这里从最后一根香蕉的判定起淡，
+   *  是登记过的偏离（`PRODUCT.md`；官方 `CatchModRottenFruits.cs:88-92` 在 `DrawableBananaShower` 自己判定时起淡）。 */
+  private rottenFruitsLookOf(objects: readonly CatchObjectState[], o: CatchObjectState, judgedAtMs: number | null, trackTimeMs: number): RottenFruitsLook {
+    let groups = this.rottenFruitsGroups
+    if (groups === null || groups.source !== objects) {
+      const byIndex = new Map<number, CatchObjectState[]>()
+      for (const x of objects) {
+        const list = byIndex.get(x.indexInBeatmap)
+        if (list) list.push(x)
+        else byIndex.set(x.indexInBeatmap, [x])
+      }
+      groups = { source: objects, byIndex }
+      this.rottenFruitsGroups = groups
+    }
+    const group = groups.byIndex.get(o.indexInBeatmap) ?? [o]
+    const nested = o.kind === 'banana' || group.length > 1
+    let groupJudgedAtMs: number | null = null
+    if (nested) {
+      let latest = Number.NEGATIVE_INFINITY
+      // 从后往前：组里最后一个物件通常最后判定，没判定就立刻停。
+      for (let i = group.length - 1; i >= 0; i--) {
+        const m = group[i]!
+        if (!m.judged || m.judgedAtMs === null) {
+          latest = Number.NaN
+          break
+        }
+        latest = Math.max(latest, m.judgedAtMs)
+      }
+      if (!Number.isNaN(latest)) groupJudgedAtMs = latest
+    }
+    let rotationTargetDeg = 0
+    if (judgedAtMs !== null) {
+      const cached = this.rottenFruitsRotation.get(o)
+      if (cached && cached.judgedAtMs === judgedAtMs) rotationTargetDeg = cached.deg
+      else {
+        rotationTargetDeg = rottenFruitsRotationTargetDeg(Math.random())
+        this.rottenFruitsRotation.set(o, { judgedAtMs, deg: rotationTargetDeg })
+      }
+    }
+    return rottenFruitsLook({ judgedAtMs, isHit: o.judged && isHitResult(o), nested, groupJudgedAtMs, rotationTargetDeg, trackTimeMs })
+  }
+
+  /** #158：Rotten Fruits 接住（= 漏接）的那一刻，在当时的接盘位置留一个 Fail 态的 afterimage 残影（官方 `CatchModRottenFruits.cs:65-68`：
+   *  `CatcherTrailEntry(Time.Current, Fail, Catcher.X, 1.1f - ((CS / 10) - 0.1f) + 0.3f, HyperDashAfterImage)`，缩放不带朝向）。
+   *  生成时刻取判定时刻；向后 seek 撤销判定后，那条条目由 `updateAndRenderTrails` 按「生成时刻在未来」剪掉，这里只把物件移出已生成集合。 */
+  private spawnRottenFruitsTrails(objects: readonly CatchObjectState[], circleSize: number): void {
+    for (const o of this.rottenFruitsTrailSpawned) if (!o.judged) this.rottenFruitsTrailSpawned.delete(o)
+    for (const o of objects) {
+      if (!o.judged || o.judgedAtMs === null || o.catcherXAtJudgement === null || isHitResult(o) || this.rottenFruitsTrailSpawned.has(o)) continue
+      this.rottenFruitsTrailSpawned.add(o)
+      this.trailEntries.push({ spawnTimeMs: o.judgedAtMs, x: o.catcherXAtJudgement, direction: 1, state: 'fail', animation: 'afterimage', bodyScale: rottenFruitsAfterImageScale(circleSize) })
+    }
+  }
+
   /** 19b 号票：`CatcherArea.UpdateAfterChildren()` 的渲染层等价物——每帧先按存活规则剪掉已经淡出
    *  完毕或"还没发生"（向后 seek）的条目，再判断本帧要不要新生成，最后把每条存活条目画出来。 */
   private updateAndRenderTrails(ruleset: CatchRuleset, transform: { originX: number; originY: number; scale: number }, trackTimeMs: number): void {
@@ -2792,7 +2881,8 @@ export class CatchPlayfieldRenderer implements ModeRenderer {
       const catcherTexture = visualDef.frames[0]!
       const effectiveWidthPx = catcherTexture.width / visualDef.scale
       const effectiveHeightPx = catcherTexture.height / visualDef.scale
-      const displayScale = CATCHER_NATIVE_SCALE * catcherScale(circleSize) * transform.scale * scaleMultiplier
+      // #158：条目自带缩放（Rotten Fruits 的 Fail 残影）时取代接盘缩放 `catcherScale(CS)`。
+      const displayScale = CATCHER_NATIVE_SCALE * (entry.bodyScale ?? catcherScale(circleSize)) * transform.scale * scaleMultiplier
       const widthPx = effectiveWidthPx * displayScale
       const heightPx = effectiveHeightPx * displayScale
       const anchorY = catcherOriginYFraction(effectiveHeightPx)
@@ -2809,7 +2899,8 @@ export class CatchPlayfieldRenderer implements ModeRenderer {
     } else {
       // 19f-a：残影与接盘同一套 Argon 持久几何（`CatcherTrail.cs:23-29` 同一个 `SkinnableCatcher`，加法混合）。
       // `scaleMultiplier`（afterimage 专属）是整个节点的统一缩放，长线与板条一起变；alpha、tint 都只在这里写。
-      placeArgonCatcherNode(visual.argon, pos.x, pos.y, argonCatcherPxPerUnit(circleSize, transform.scale) * scaleMultiplier, entry.direction, colour, alpha)
+      const pxPerUnit = entry.bodyScale === undefined ? argonCatcherPxPerUnit(circleSize, transform.scale) : entry.bodyScale * transform.scale
+      placeArgonCatcherNode(visual.argon, pos.x, pos.y, pxPerUnit * scaleMultiplier, entry.direction, colour, alpha)
       visual.sprite.visible = false
     }
   }
@@ -2851,6 +2942,9 @@ export class CatchPlayfieldRenderer implements ModeRenderer {
     visual.addContainer.position.set(0, 0)
     visual.container.scale.set(1)
     visual.addContainer.scale.set(1)
+    // #158：Rotten Fruits 的外层颜色（`updateVisual` 每帧写），回池复原成白。
+    visual.container.tint = 0xffffff
+    visual.addContainer.tint = 0xffffff
     visual.failNaturalX = 0
     visual.failNaturalY = 0
     visual.failApplied = false

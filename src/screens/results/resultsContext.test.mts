@@ -179,3 +179,9 @@ test('成绩卡上的一条带着它的最大连击与 mods', () => {
   assert.equal(ctx.rows[0]!.highestCombo, 321)
   assert.deepEqual(ctx.rows[0]!.mods, ['HD', 'DT'])
 })
+
+test('#160: an arcade run lists only the arcade records of the same difficulty and the same arcade mode', () => {
+  const all = [rec('t1', 500, 1, { arcade: 'trace' }), rec('t2', 400, 2, { arcade: 'trace', beatmapMd5: 'other' }), rec('d1', 300, 3, { arcade: 'dash' }), rec('o1', 200, 4)]
+  const ctx = buildScoreContext(all, { beatmapMd5: target.beatmapMd5, mode: 'trace' }, { totalScore: 900, playedAt: 10, hasFailed: false })
+  assert.deepEqual(ctx.rows.map((r) => r.id), ['t1'])
+})

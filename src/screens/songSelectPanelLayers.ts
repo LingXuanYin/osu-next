@@ -51,9 +51,35 @@ export const PULSE_RISE_MS = 40
 /** `:193-196`：拍长不足 250 ms 就一直翻倍到不小于 250。 */
 export const PULSE_MIN_FALL_MS = 250
 
-/** 这一拍闪不闪：`:188` `beatIndex % Math.Pow(2, FlashOffset) != 0` 则不闪；`FlashOffset = −DepthLayer`（`:246`）。C# 的 `%` 对负数保留被除数的符号，余数为 0 才闪，JS 的 `%` 同。 */
-export function pulseFlashes(beatIndex: number, depthLayer: number): boolean {
-  return beatIndex % Math.pow(2, -depthLayer) === 0
+/** 官方 `Panel.smallestPrimeFactor`（latest-20261126 `Panel.cs:243-251`）：2 起试除，`i <= value / i`（整数除）；没有因子（含 value ≤ 1）就返回 value 本身。 */
+function smallestPrimeFactor(value: number): number {
+  for (let i = 2; i <= Math.trunc(value / i); i++) {
+    if (value % i === 0) return i
+  }
+  return value
+}
+
+/**
+ * 两次闪之间隔几拍（官方 `Panel.PulsatingBox.getFlashInterval`，latest-20261126 `Panel.cs:222-241`，ppy/osu PR 38827）：
+ * 与小节对齐，层越深闪得越稀，深层只在浅层闪时才闪。`DepthLayer` 层，每层乘上拍号分子剩余部分的最小质因数（并把它除掉）；
+ * 质因数用完（≤ 1）就补 2。`depthLayer` 取面板的 `CarouselItem.DepthLayer`（0、−1、−2），盒子的 `DepthLayer = −Item.DepthLayer`（`:291`）。
+ * 4/4 下与旧式 2^层深 一致；3/4 下集合面板每 3 拍、分组标题每 6 拍。
+ */
+export function pulseFlashInterval(beatsPerBar: number, depthLayer: number): number {
+  let beatsPerFlash = 1
+  let remainingBar = Math.trunc(beatsPerBar)
+  for (let i = 0; i < -depthLayer; i++) {
+    let factor = smallestPrimeFactor(remainingBar)
+    if (factor <= 1) factor = 2
+    beatsPerFlash *= factor
+    if (remainingBar % factor === 0) remainingBar = Math.trunc(remainingBar / factor)
+  }
+  return beatsPerFlash
+}
+
+/** 这一拍闪不闪：`Panel.cs:187` `beatIndex % getFlashInterval(TimeSignature.Numerator) != 0` 则不闪。C# 的 `%` 对负数保留被除数的符号，余数为 0 才闪，JS 的 `%` 同。 `beatsPerBar` 缺省 4（`TimingControlPoint.DEFAULT` 的 4/4）。 */
+export function pulseFlashes(beatIndex: number, depthLayer: number, beatsPerBar = 4): boolean {
+  return beatIndex % pulseFlashInterval(beatsPerBar, depthLayer) === 0
 }
 
 /** 降落时长（ms）：`:190-196`。盒子的包络本身（初始 1；闪时从当时的值 40 ms Out 升到 0.8，再用降落时长 Out 降到 0.4）由 `PanelLayers.svelte` 用 Web Animations 播放。 */

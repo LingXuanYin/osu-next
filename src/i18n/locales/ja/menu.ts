@@ -6,7 +6,9 @@ export default {
   'menu.button.solo': 'ソロ',
   'menu.button.roam': 'ローム',
   'menu.button.back': '戻る',
-  'menu.logo_label': 'su!webo ロゴ。クリックでメニューを開閉します',
+  'menu.button.browse': 'ビートマップを探す',
+  'menu.portrait.actions_label': 'メインメニュー',
+  'menu.logo_label': 'osu!next ロゴ。クリックでメニューを開閉します',
 
   'menu.tip.title': 'ヒント',
   'menu.tip.separator': '：',

@@ -35,9 +35,9 @@
   // `<script>` 里同时看到局部变量 `state` 与任何 `$state(...)` 调用，会把后者误判成对名为 state 的 store 做自动订阅（`store_rune_conflict`）。
   // `rootEl` 只在 `onMount` 里通过 `bind:this` 赋值一次、只读一次，不需要经过 `$state` 也能正常工作。
   import { onDestroy, onMount, untrack } from 'svelte'
+  import { phoneLayout, touchTargets } from '../shell/phoneLayout.ts'
   import type { TransitionConfig } from 'svelte/transition'
   import { get, readable, writable } from 'svelte/store'
-  import type { RulesetId } from '../beatmap/types.ts'
   import type { ResultsBeatmapInfo, ResultsScoreState } from './resultsTypes.ts'
   import { currentLanguage, metadataText, prefer24HourTime, t } from '../i18n/index.ts'
   import { htmlLangOf } from '../i18n/languages.ts'
@@ -63,8 +63,12 @@
   import { barGrowthAt } from './results/barGrowth.ts'
   import { buildScoreContext, rankLadder, type ScoreContext } from './results/resultsContext.ts'
   import { catchPositionBins, catchPositionSummary } from './results/catchPosition.ts'
-  import { listAllScores, scoreStore } from '../scores/scoreStore.ts'
-  import RulesetIcon from './RulesetIcon.svelte'
+  import { listAllScores } from '../scores/scoreStore.ts'
+  import PlayModeIcon from '../arcade/shell/PlayModeIcon.svelte'
+  // #160: arcade runs (`mode` is then an arcade id): arcade score store, mode-defined judgement rows, the mode's fixed keys.
+  import { isArcadeMode, modRulesetOf, type PlayModeId } from '../modes/playMode.ts'
+  import { scoreStoreFor } from '../arcade/scores/arcadeScoreStore.ts'
+  import { arcadeConsumesKey, arcadeResultKinds } from '../arcade/shell/gameplayArcade.ts'
   import { DEFAULT_NEVER_FIXED_WIDTH } from '../shell/fixedWidth.ts'
   import ScreenBackButton from '../shell/ScreenBackButton.svelte'
   import { songSelectCssVars, songSelectMetrics } from './songSelectLayout.ts'
@@ -73,7 +77,7 @@
   import BackgroundImageLayer, { type BackgroundImage } from './background/BackgroundImageLayer.svelte'
   import { selectBackgroundVisual } from './background/backgroundVisuals.ts'
   import { consumeResultsBackgroundHandoff, resultsBackgroundAt, resultsBackgroundDone, type ResultsBackgroundState } from './background/resultsBackground.ts'
-  import { judgementSlug, statisticColourVar, statisticsForDisplay } from './resultsBreakdown.ts'
+  import { arcadeStatisticsForDisplay, judgementSlug, statisticColourVar, statisticsForDisplay } from './resultsBreakdown.ts'
   import { localisedStatisticLabel } from './results/statisticNames.ts'
   import { comboMaxCount, isAccuracyPerfect, isComboPerfect, maxCountLabel, perfectMarkOpacityAt, playedOnLabel, splitStatisticRows } from './results/statisticGrid.ts'
   import { scoreOpacityAt, statOpacityAt, TIMELINE_END } from './resultsAccuracyTimeline.ts'
@@ -109,11 +113,17 @@
   // 44 段 D：结算页的界面音效——入场的弹出音（E18）与底栏三个按钮的悬停 / 点击音；入场时间线上的声音在 `results/AccuracyCircle.svelte`。
   import { uiSounds } from '../audio/ui/uiSounds.ts'
   import { hoverClickSounds } from '../audio/ui/uiSoundActions.ts'
+  // #198 档 2：导入的旧版皮肤在「对齐 stable」时换用旧皮肤的结算页（`results/legacy/`）。
+  import LegacyResults from './results/legacy/LegacyResults.svelte'
+  import { stableLegacyLayer } from './results/legacy/stableLegacyLayer.ts'
+  import { REPLAY_BUTTON_NAMES, RETRY_BUTTON_NAMES, firstSkinTexture, legacyResultsAvailable } from './results/legacy/legacyRankingAssets.ts'
+  import { resultsSoundCues } from './results/resultsSounds.ts'
+  import type { UiOneShotHandle } from '../audio/ui/uiSoundHub.ts'
 
   interface Props {
     state: ResultsScoreState
     /** 本局模式——决定判定明细的行（`ScoreInfo.GetStatisticsForDisplay`）与统计区展示哪几项（draft 07 §2.8 表格）。缺省时不渲染模式相关内容。 */
-    mode?: RulesetId
+    mode?: PlayModeId
     /** osu! 热力图需要的 CS（换算成物件半径）；非 osu! 模式忽略。 */
     circleSize?: number
     /** 本局是否开启 Hidden 或 Flashlight——评级银色化用（22 号票"核心 mod"落地前恒 false）。 */
@@ -232,7 +242,7 @@
     const global = key !== null && globalShortcutHit(key, pressedKeysOf(new Set(), key, e), getSetting(SETTINGS_SCHEMA.globalShortcutOverrides))
     // Q10：真人打完的一局（`keepAuto` 为假）：游玩键不开也不停，只有 Enter / 小键盘 Enter / Space 开。
     const handEnded = autoNext?.keepAuto === false
-    const gameplay = handEnded && key !== null && mode !== undefined && gameplayKeyHit(mode, key, getSetting(SETTINGS_SCHEMA.rulesetKeyBindingOverrides))
+    const gameplay = handEnded && key !== null && mode !== undefined && (isArcadeMode(mode) ? arcadeConsumesKey(mode, key) : gameplayKeyHit(mode, key, getSetting(SETTINGS_SCHEMA.rulesetKeyBindingOverrides)))
     const effect = autoNextKeyEffect(get(autoNextState), { code: e.code, repeat: e.repeat, bound: handled === 'consumed' || global, chord: e.ctrlKey || e.altKey || e.metaKey, handEnded, gameplay })
     if (effect === 'cancel') autoNextState.set(cancelAutoNext(get(autoNextState)))
     else if (effect === 'advance') {
@@ -356,8 +366,9 @@
   // 121（F-08）：退场淡出，官方 `OnExiting` 里 `this.FadeOut(100)`（`ResultsScreen.cs:420-421`，缓动缺省 None）；热键重试跳过（`skipExitTransition`）。
   // 淡出期间新屏幕已经挂上，`#app` 是网格、两屏并存会把新屏挤到下一行，所以退场中的结算页改成固定定位盖在上面（层级低于工具栏 50）。
   let skipExitTransition = false
-  // 只在退场函数里命令式地调，不参与渲染，用普通变量（本组件的 prop 叫 `state`，这里不能写 `$state`，见下面时钟一段的注释）。
-  let rankReveal: RankReveal | undefined
+  // 只在退场函数里命令式地调，不参与渲染（本组件的 prop 叫 `state`，这里不能写 `$state`，见下面时钟一段的注释）。#198 起它在 `{#if}` 里（旧皮肤结算页时不挂），
+  // 绑到普通对象的属性上：绑普通变量时 Svelte 会提示「更新了但不是 `$state`」。
+  const rankRevealRef: { current?: RankReveal } = {}
   /** 99：背景随结算页一起淡出（同一个时长，热键重试跳过）。 */
   function backgroundExit(_node: HTMLElement): TransitionConfig {
     return { duration: skipExitTransition ? 0 : RESULTS_EXIT_FADE_MS, css: (t) => `opacity: ${t};` }
@@ -396,7 +407,9 @@
       }
     }
     // 停掌声、时间线上的声音不再触发：官方在 `OnExiting` 里做，不等淡出走完（`AccuracyCircle.exitScreen`）。
-    rankReveal?.exitScreen()
+    rankRevealRef.current?.exitScreen()
+    legacyApplause?.stop()
+    legacyApplause = null
     return { duration }
   }
 
@@ -410,7 +423,13 @@
   // 与 46g 裁定 5 的顺序相同。
   /** 判定计数与满数能不能显示：正常（能重新模拟）总是；重新模拟不了时只有记录里存了判定计数才行（48o）。 */
   const countsShown = $derived(!statsUnavailable || judgementCountsStored)
-  const statistics = $derived(mode === undefined || !countsShown ? [] : statisticsForDisplay(mode, state.scoreResultCounts, state.maximumResultCounts))
+  const statistics = $derived(
+    mode === undefined || !countsShown
+      ? []
+      : isArcadeMode(mode)
+        ? arcadeStatisticsForDisplay(arcadeResultKinds(mode) ?? [], state.scoreResultCounts, state.maximumResultCounts)
+        : statisticsForDisplay(mode, state.scoreResultCounts, state.maximumResultCounts),
+  )
   const statItems = $derived(
     statistics.map((row, index) => ({
       row,
@@ -492,7 +511,7 @@
     return t(ResultsStrings.catchLabel, { caught: summary.caught, total: summary.total, worst })
   })
   /** 本局模式的截断准确率（46g 裁定 2）：catch 用 catch 的，其余用基类的。 */
-  const cutoffs = $derived(accuracyCutoffsForMode(mode))
+  const cutoffs = $derived(accuracyCutoffsForMode(mode === undefined ? undefined : modRulesetOf(mode)))
 
   // #17 PR-3：同谱面的本地成绩与个人最佳。挂载时读一次本地成绩库（实况局的落库与结算页同时进行，读到的里面可能有、也可能还没有本局，`buildScoreContext` 两种情形结果相同）。
   // 本文件的 prop 叫 `state`，不能写 `$state`，这里与 `clock` 一样用 `writable`。
@@ -508,7 +527,7 @@
     const md5 = beatmapMd5
     const playMode = mode
     if (md5 === undefined || playMode === undefined) return
-    listAllScores(scoreStore)
+    listAllScores(scoreStoreFor(playMode))
       .then((all) => scoreContext.set(buildScoreContext(all, { beatmapMd5: md5, mode: playMode }, { totalScore: state.totalScore, playedAt, hasFailed: state.hasFailed })))
       .catch((err: unknown) => {
         console.error('Failed to build the local score context for the results screen (history and personal best are left out)', err)
@@ -546,6 +565,8 @@
   const replayAria = $derived(footerAriaShortcut('inGame', 'saveReplay', $shortcutOverrides))
   const retryAria = $derived(footerAriaShortcut('inGame', 'quickRetry', $shortcutOverrides, 1))
   const footerVars = $derived(songSelectCssVars(songSelectMetrics($viewport.w, $viewport.h)))
+  /** 底栏量出来的高（#198 旧皮肤结算页的舞台铺到屏底，按钮要让开它；手机上返回钮至少 44 px、会从底栏上探出，另取大）。 */
+  const footerHeightPx = writable(0) // 本文件的 prop 叫 `state`，不能写 `$state`（同上）
 
   /** 评级牌色（`--rank-plate-*`）：牌、本地成绩卡、刻度条的 ±1σ、连击条最长段、个人最佳增量都用它。 */
   /** #87 D5：电台自动接过手的一局评级不算数，评级色退成中性灰（牌本身见 `.hero-plate.is-unranked`）。 */
@@ -606,6 +627,27 @@
   /** 右上角卡随总分之后（同 PR-3 的上下文那一块）。 */
   const showCarousel = $derived(beatmapMd5 !== undefined && !hasAutoplayMod(mods) && radioRun === undefined)
 
+  // #198 档 2：旧版皮肤的结算页。条件：导入的 `.osk`、设置为「对齐 stable」（`stableLegacyLayer`，只读 `legacyFidelity.ts` 的派生值）、皮肤带 `ranking-panel`、
+  // 四个官方模式之一（街机模式没有旧皮肤的判定图）、判定计数可知（重新模拟不了又没存计数的旧记录，面板上的计数会是错的 0）、不是电台接手的一局
+  // （那一局的评级不算数，页头的电台标签只有本仓的结算页有）。不满足时一切照旧。
+  const legacySkin = $derived(
+    $stableLegacyLayer !== null && mode !== undefined && !isArcadeMode(mode) && countsShown && radioRun === undefined && legacyResultsAvailable($stableLegacyLayer) ? $stableLegacyLayer : null,
+  )
+  const legacyRuleset = $derived(mode !== undefined && !isArcadeMode(mode) ? mode : null)
+  /** 旧皮肤的重试、回放钮（候选顺序照官方）。没有图的那个由底栏的本仓按钮接手；不可用的（成绩详情页没有重试、没有回放）不画。 */
+  const legacyRetry = $derived(legacySkin !== null && onRetry !== undefined ? firstSkinTexture(legacySkin, RETRY_BUTTON_NAMES) : null)
+  const legacyReplay = $derived(legacySkin !== null && !onlineScore && canWatchReplay ? firstSkinTexture(legacySkin, REPLAY_BUTTON_NAMES) : null)
+  /** 旧皮肤结算页的掌声：大评级落下时播（stable 的结算页进场放 `applause`；样本与音量同本仓结算页的掌声，B 以上有皮肤的 `applause` 就用它，`audio/uiSkinSamples.ts`）。 */
+  let legacyApplause: UiOneShotHandle | null = null
+  function playLegacyApplause(): void {
+    const cue = resultsSoundCues({ rank: displayRank, accuracy: state.accuracy, silver: hasHiddenOrFlashlight, cutoffs }).find((c) => c.kind === 'applause')
+    if (cue !== undefined) legacyApplause = uiSounds.play({ sample: cue.sample, pitch: cue.pitch, volume: cue.volume, tag: 'results-legacy-applause' })
+  }
+  /** 旧皮肤按钮按下：官方 `menuhit`（`LegacyRankingButton.cs:43`、`:73`）。走界面音效通道的「确认」样本，「对齐 stable」时它映射到皮肤的 `menuhit`（`audio/ui/stableUiSampleMap.ts`），皮肤没有就是本仓的确认音。 */
+  function playLegacyButtonSound(which: 'retry' | 'replay'): void {
+    uiSounds.play({ sample: 'confirmSelection', tag: `results-legacy-${which}` })
+  }
+
   // 2026-12-03（#17，所有者：去掉所有装饰性的光效）：评级牌顶边的节拍高光拿掉后，结算页不再挂 `attachBeatSync`（它只为那一道高光写 `--beat-pulse`）。
   // 原先的节拍源是结算页继续放的游玩音轨（`resultsTrack.trackTimeMs()`），那条音轨本身照常放，只是页面不再读它的节拍。
   let rootEl: HTMLElement | null = null
@@ -635,7 +677,8 @@
     // 成绩详情页等不播时间线的入口，官方同样走 `OnEntering`。
     uiSounds.play({ sample: 'resultsPopIn', tag: 'results-pop-in' })
     // #17 PR-1：成绩卡出现的一声 top-appear（panel-focus 官方第一张卡不响，见 `resultsEntryCues`）。同样不看 `playTimeline`：官方 `playAppearanceSound = firstLoad`，与有没有 flair 无关。
-    for (const cue of resultsEntryCues()) uiSounds.play({ sample: cue.sample, pitch: cue.pitch, volume: cue.volume, tag: 'results-top-appear' })
+    // #198：旧皮肤的结算页没有这张成绩卡，不响。
+    if (untrack(() => legacySkin) === null) for (const cue of resultsEntryCues()) uiSounds.play({ sample: cue.sample, pitch: cue.pitch, volume: cue.volume, tag: 'results-top-appear' })
     holdDriver = createHoldDriver({
       overrides: () => getSetting(SETTINGS_SCHEMA.globalShortcutOverrides),
       actions: ['quickRetry'],
@@ -690,7 +733,34 @@
   <div class="rs-scrim" aria-hidden="true"></div>
 </div>
 <div class="rs-exit-marker" aria-hidden="true" out:resultsExit onoutroend={() => { removeExitBlocker(); onExited?.() }}></div>
-<main data-testid="results" data-theme="results" data-elapsed={$clock} bind:this={rootEl} style:--rank-colour={plateColour}>
+<main data-testid="results" data-theme="results" data-elapsed={$clock} data-phone-layout={$phoneLayout ?? undefined} bind:this={rootEl} style:--rank-colour={plateColour}>
+  {#if legacySkin !== null && legacyRuleset !== null}
+    <LegacyResults
+      layer={legacySkin}
+      ruleset={legacyRuleset}
+      counts={state.scoreResultCounts ?? new Map()}
+      totalScore={state.totalScore}
+      accuracy={state.accuracy}
+      maxCombo={state.highestCombo}
+      rank={displayRank}
+      rankText={rankDisplay.text}
+      rankColourVar={rankDisplay.cssVar}
+      perfect={comboPerfect}
+      {beatmapInfo}
+      playedOnText={playedOnText}
+      {playTimeline}
+      retry={legacyRetry}
+      {onRetry}
+      replay={legacyReplay}
+      {onWatchReplay}
+      onButtonSound={playLegacyButtonSound}
+      onGradeAppear={playLegacyApplause}
+      portrait={$phoneLayout === 'portrait'}
+      phoneTouch={$phoneLayout !== null && $touchTargets}
+      footerInsetPx={$phoneLayout !== null ? Math.max($footerHeightPx, 44) : $footerHeightPx}
+      touchHit={$touchTargets}
+    />
+  {:else}
   <div class="results-scroll" data-testid="results-scroll">
     <h1 class="visually-hidden">{t(ResultsStrings.heading)}</h1>
 
@@ -708,7 +778,7 @@
           <div class="bm-in">
             <p class="bm-title" data-testid="results-title">{metadataText(beatmapInfo.title, beatmapInfo.titleUnicode)}</p>
             <div class="bm-sub">
-              {#if mode !== undefined}<span class="sh-pill sub-ruleset" style:--pill-bg={starAccent} style:color={starTextColour}><span><RulesetIcon {mode} /></span></span>{/if}
+              {#if mode !== undefined}<span class="sh-pill sub-ruleset" style:--pill-bg={starAccent} style:color={starTextColour}><span><PlayModeIcon {mode} /></span></span>{/if}
               <span class="sh-pill" data-testid="results-stars" style:--pill-bg={starAccent} style:color={starTextColour}><span><span class="info-stars-icon"><Icon name="star" /></span>{starText}</span></span>
               <strong class="info-version" data-testid="results-difficulty">{beatmapInfo.version}</strong>
               <span class="bm-sep" aria-hidden="true">·</span>
@@ -735,7 +805,7 @@
       <!-- 判决：评级牌（揭晓时间线与声音在 `RankReveal.svelte`）、总分（PR-1 的滚动）、准确率与一行状态、个人最佳增量条。没有框。 -->
       <section class="hero" data-testid="results-hero" style={wedgeStyle(scoreEntry)}>
         <div class="hero-plate" class:is-unranked={radioRun !== undefined} data-testid="results-hero-plate" data-unranked={radioRun !== undefined ? 'true' : undefined}>
-          <RankReveal bind:this={rankReveal} rank={displayRank} accuracy={state.accuracy} silver={hasHiddenOrFlashlight} text={rankDisplay.text} {playTimeline} {cutoffs} />
+          <RankReveal bind:this={rankRevealRef.current} rank={displayRank} accuracy={state.accuracy} silver={hasHiddenOrFlashlight} text={rankDisplay.text} {playTimeline} {cutoffs} />
         </div>
         <div class="hero-data">
           <div class="hero-line">
@@ -827,7 +897,7 @@
             {#if blocks.unavailableNote}
               <p class="db-note" data-testid="results-band-unavailable">{statsUnavailable}</p>
             {:else if gauge !== null}
-              <DeviationGauge model={gauge} colour={plateColour} />
+              <DeviationGauge model={gauge} colour={plateColour} {mode} />
             {:else if blocks.catchPositions && catchBins}
               <div class="rp-catch" data-testid="results-catch-positions">
                 <h2 class="pane-hd">{t(ResultsStrings.catchHeading)}</h2>
@@ -862,6 +932,7 @@
       </div>
     </div>
   </div>
+  {/if}
 
   <!-- #17 PR-2：Argon 页脚（官方 V2 `ArgonResultsFooter.cs`，`latest-20261126`）：与选歌页同一根页脚（`ScreenFooter`：全宽、高 50、整条底色，`SongSelect.svelte` 的 `.ss-footer`），
        左下是同一个返回钮（`ScreenBackButton`），右边两个斜切按钮：回放 Lime、再来一次 Blue，各 150 宽、带图标（`:94-115`；色值本仓自选，#80 起的令牌）。
@@ -869,10 +940,10 @@
        按钮的悬停 / 点击音：回放 = 官方 `ReplayDownloadButton` 里的 `DownloadButton`（`Button` 样本集，`ReplayDownloadButton.cs:59`、`DownloadButton.cs:16`、`OsuAnimatedButton.cs:51`），
        重试 = `RetryButton : OsuAnimatedButton`（同一样本集）；回放不可用时悬停不播、点击播禁用样本。返回钮是 `ScreenBackButton`（默认样本集）。
        17q（Refs #17，方案 1.8）有意偏离官方：写着「返回选歌」的按钮点一次就退出，所以调 `exitNow`。2026-12-03（#17）统计抽屉拿掉后，Esc、侧键、返回手势也直接走 `exitNow`，没有「先收统计」这一步。 -->
-  <footer class="bottom-bar" data-testid="results-bottom-bar" style={footerVars}>
-    <ScreenBackButton testid="results-back" label={backToRoam ? t(ResultsStrings.backToRoam) : t(ResultsStrings.back)} onclick={exitNow} variant="graphite" hint={backHint} ariaShortcut={backAria} />
+  <footer class="bottom-bar" data-testid="results-bottom-bar" style={footerVars} bind:offsetHeight={$footerHeightPx}>
+    <ScreenBackButton testid="results-back" label={backToRoam ? t(ResultsStrings.backToRoam) : t(ResultsStrings.back)} onclick={exitNow} variant="graphite" hint={$phoneLayout === null ? backHint : null} ariaShortcut={backAria} />
     <div class="bb-right">
-      {#if !onlineScore}
+      {#if !onlineScore && legacyReplay === null}
       <button
         type="button"
         class="bottom-button bb-replay"
@@ -886,7 +957,7 @@
       >
       {/if}
       <!-- 成绩详情页没有「重试」（官方 `ResultsScreen.cs:211` `player != null && AllowRetry`：没有 player 就不放这个按钮）。 -->
-      {#if onRetry !== undefined}
+      {#if onRetry !== undefined && legacyRetry === null}
         <button
           type="button"
           class="bottom-button bb-retry"
@@ -1503,6 +1574,9 @@
    * 整条底色 `--surface-2`；左下是共享的返回钮（`ScreenBackButton`，自己绝对定位），右边两个斜切按钮。度量变量写在本元素上（`footerVars`）。
    * 底栏自己淡入（官方 V1 `ResultsScreen.cs:403` 的 250 ms；PR-1 起只有它淡入）。 */
   .bottom-bar {
+    /* 钉在第 2 行：#198 旧皮肤结算页的舞台跨两行（铺到屏底），底栏排在它后面、浮在它上面；本仓结算页本来就在第 2 行。 */
+    grid-row: 2;
+    grid-column: 1;
     position: relative;
     height: var(--ss-footer-h);
     background: var(--surface-2);
@@ -1719,5 +1793,144 @@
   .bottom-button:focus-visible .bb-face {
     outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
+  }
+
+  /* ---- #192 手机（竖屏与横屏）-------------------------------------------------------------------------------------------
+   * 桌面的判决层是按 16:9 画布绝对定位的（谱面楔左上、本地成绩卡右上、两块面板贴底）。手机上放不下：竖屏谱面楔被挤成一个字宽、成绩卡与面板伸出屏外；
+   * 横屏矮，贴底的两块面板往上长、盖住评级牌与总分。手机上判决层改成文档流，整块在滚动区里滚，什么都不叠、不裁：
+   * 竖屏一列从上往下排（谱面楔 → 评级牌与总分 → 本地成绩卡 →「判定」→「命中分析」）；横屏两列（左：谱面楔、评级牌与总分；右：本地成绩卡），两块面板在下面照桌面并排。
+   * 底栏去掉键盘快捷键提示（手机没有键盘）。 */
+  main[data-phone-layout] {
+    padding-bottom: var(--safe-bottom);
+  }
+  main[data-phone-layout] .verdict {
+    position: relative;
+    inset: auto;
+  }
+  main[data-phone-layout] .bm-wedge,
+  main[data-phone-layout] .hero,
+  main[data-phone-layout] .carousel-wrap,
+  main[data-phone-layout] .panes {
+    position: relative;
+    inset: auto;
+    width: auto;
+  }
+  main[data-phone-layout] .bb-key {
+    display: none;
+  }
+  main[data-phone-layout] .bottom-bar :global([data-testid='results-back']) {
+    height: max(var(--ss-footer-h), 44px);
+  }
+  main[data-phone-layout='landscape'] .verdict {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr);
+    column-gap: calc(var(--k) * 24);
+    row-gap: calc(var(--k) * 18);
+    padding: calc(var(--k) * 12) 0 calc(var(--k) * 6);
+  }
+  main[data-phone-layout='landscape'] .bm-wedge {
+    grid-area: 1 / 1;
+  }
+  main[data-phone-layout='landscape'] .hero {
+    grid-area: 2 / 1;
+    /* 桌面的左距 32（斜切的评级牌左下角不出屏）。 */
+    padding-left: calc(var(--k) * 32);
+  }
+  main[data-phone-layout='landscape'] .carousel-wrap {
+    grid-area: 1 / 2 / span 2;
+  }
+  main[data-phone-layout='landscape'] .panes {
+    grid-area: 3 / 1 / auto / -1;
+    margin: 0 calc(var(--k) * 28);
+  }
+  main[data-phone-layout='portrait'] .verdict {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 10px 12px 6px 14px;
+  }
+  main[data-phone-layout='portrait'] .bm-wedge {
+    padding: 10px 18px 10px 4px;
+  }
+  main[data-phone-layout='portrait'] .bm-bg {
+    left: -24px;
+  }
+  main[data-phone-layout='portrait'] .bm-title {
+    font-size: 21px;
+  }
+  main[data-phone-layout='portrait'] .bm-sub {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    font-size: 12px;
+    white-space: normal;
+  }
+  main[data-phone-layout='portrait'] .played-on {
+    font-size: 12px;
+  }
+  main[data-phone-layout='portrait'] .hero {
+    gap: 14px;
+    padding-left: 4px;
+  }
+  main[data-phone-layout='portrait'] .hero-plate {
+    --plate-h: 84px;
+    flex: none;
+    transform: none;
+  }
+  main[data-phone-layout='portrait'] .hero-data {
+    min-width: 0;
+  }
+  main[data-phone-layout='portrait'] .hero-line {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+  main[data-phone-layout='portrait'] .total-score {
+    font-size: calc(48px * var(--score-scale, 1));
+  }
+  main[data-phone-layout='portrait'] .hero-acc .stat-value {
+    font-size: 24px;
+  }
+  main[data-phone-layout='portrait'] .hero-status {
+    font-size: 12px;
+    white-space: normal;
+  }
+  main[data-phone-layout='portrait'] .panes {
+    left: auto;
+    right: auto;
+    bottom: auto;
+    flex-direction: column;
+    gap: 14px;
+  }
+  main[data-phone-layout='portrait'] .pane-left,
+  main[data-phone-layout='portrait'] .pane-right,
+  main[data-phone-layout='portrait'] .panes.is-solo .pane-right {
+    flex: none;
+  }
+  main[data-phone-layout='portrait'] .pane {
+    padding: 14px 16px 16px 20px;
+  }
+  main[data-phone-layout='portrait'] .pane-bg {
+    transform: skewX(-3deg);
+  }
+  main[data-phone-layout='portrait'] .pane-hd {
+    font-size: 13px;
+  }
+  main[data-phone-layout='portrait'] .pane-right.has-heat {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 14px;
+  }
+  main[data-phone-layout='portrait'] .sec-meters {
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  }
+  main[data-phone-layout='portrait'] .bb-right {
+    gap: 4px;
+  }
+  main[data-phone-layout='portrait'] .bottom-button {
+    width: max(calc(var(--ss-u) * 108), 72px);
+    min-height: 44px;
+    font-size: 15px;
+  }
+  main[data-phone-layout='portrait'] .bb-next {
+    width: max(calc(var(--ss-u) * 150), 96px);
   }
 </style>

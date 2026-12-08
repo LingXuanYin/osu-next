@@ -49,15 +49,19 @@
   import { sliderTrackFill } from './sliderTrack.ts'
   // 48v：「连击色归一化」方向键每次 5%（官方没设 `KeyboardStep`，`SliderBar.cs:193`）；背景压暗、模糊官方显式 0.01，不挂。
   import { sliderKeyboardStep } from './sliderKeyboardStep.ts'
-  import { SETTINGS_SCHEMA, type FrameSyncMode, type HotkeyStyle, type HudVisibilityMode } from './schema.ts'
+  import { MENU_PARALLAX_SCALE_MAX, MENU_PARALLAX_SCALE_MIN, SETTINGS_SCHEMA, type FrameSyncMode, type HotkeyStyle, type HudVisibilityMode, type KeyCounterStyle, type LegacySkinFidelity } from './schema.ts'
   import {
     SETTINGS_SECTIONS,
     searchSettings,
     settingsItemLabel,
+    settingsItemsForDevice,
     settingsSectionTitle,
     settingsSubsectionTitle,
     type SettingsSectionId,
   } from './settingsSearch.ts'
+  import { deviceProfile } from '../platform/deviceProfile.ts'
+  import { fullscreenAvailable, isFullscreen, toggleFullscreen } from '../platform/screenControls.ts'
+  import { PlatformStrings } from '../i18n/strings/platform.ts'
   // 41：快捷操作里两个外链的去处——官方指向 wiki 与论坛，本站一律指向本项目仓库。
   // 86：两个外链的开关与地址都在 `projectLinks.ts`，构建时可整体隐藏。
   import { ISSUES_URL, PROJECT_URL } from './projectLinks.ts'
@@ -91,12 +95,13 @@
   } from '../skin/currentSkin.ts'
   import { BUILTIN_SKIN_ID, RANDOM_SKIN_ID, type SkinEntry } from '../skin/skinLibrary.ts'
   import { DEFAULT_COMPOSED_SKIN_SWITCHES } from '../skin/import/ComposedSkin.ts'
+  import { readStoredFidelity, setLegacySkinFidelity } from '../skin/legacyFidelity.ts'
   import { pushError, pushInfo } from '../shell/notifications.ts'
   import { ignoreReportedStorageFailure } from '../storage/kvStore.ts'
   import { library, deleteAllBeatmapSets } from '../storage/library.ts'
   import { hiddenDifficultiesStore, restoreAllHiddenDifficulties } from '../storage/libraryFlags.ts'
   import { afterLocalLibraryChange } from '../storage/localLibraryChanged.ts'
-  import { deleteAllScores, scoreStore } from '../scores/scoreStore.ts'
+  import { deleteAllScoresOfEveryMode } from '../arcade/scores/arcadeScoreStore.ts' // #160: the arcade scores are cleared too
   import { deleteAllRoamData } from '../roam/appRoam.ts'
   import { applyRoamCacheLimit, currentRoamCacheLimit } from '../roam/appRoamCache.ts'
   import { ROAM_CACHE_LIMIT_MAX, ROAM_CACHE_LIMIT_MIN, sanitizeRoamCacheLimit } from '../roam/roamCache.ts'
@@ -106,6 +111,7 @@
   import { attachBeatSync, resolveBeatSyncFrame, type BeatSyncHandle } from '../shell/beatSync.ts'
   import { adjustScrollSpeed, normaliseScrollSpeed, scrollSpeedLabel, SCROLL_SPEED_MAX, SCROLL_SPEED_MIN, SCROLL_SPEED_PRECISION } from '../modes/mania/scrollSpeed.ts'
   import type { ScrollDirection } from '../modes/mania/scrollDirection.ts'
+  import type { TaikoVerticalTrackSetting } from '../modes/taiko/trackFrame.ts'
   import type { PlayfieldBorderStyle } from '../modes/osu/cursorVisuals.ts'
   import FixedWidthText from '../shell/FixedWidthText.svelte'
   import { DEFAULT_NEVER_FIXED_WIDTH } from '../shell/fixedWidth.ts'
@@ -122,6 +128,9 @@
   import { offsetControlView, offsetExplanation, offsetValueLabel } from './offset/offsetControlView.ts'
   import { OFFSET_MAX_MS, OFFSET_MIN_MS, OFFSET_STEP_MS, settleOffsetMs } from './offset/offsetMath.ts'
   import { offsetSuggestionStore } from './offset/offsetSuggestion.ts'
+  import { phoneLayout, touchTargets } from '../shell/phoneLayout.ts'
+  // #192 U2：手机竖屏的设置是一块铺满宽的全屏面板：顶栏（标题 + ×）、横向滚动的分区标签、全宽单列的正文。
+  import OverlayHeader from '../shell/mobile/OverlayHeader.svelte'
 
   interface Props {
     onClose?: () => void
@@ -140,6 +149,10 @@
 
   let fpsMeterEnabled = $state(getSetting(SETTINGS_SCHEMA.fpsMeterEnabled))
   let keyCounterEnabled = $state(getSetting(SETTINGS_SCHEMA.keyCounterEnabled))
+  // #158：按键计数器样式（经典 / Flow）。官方没有这一项（Flow 计数器在皮肤编辑器里加，`FlowKeyCounterDisplay.cs:14-58`），本仓用它代替（PRODUCT.md 登记的偏离）。
+  let keyCounterStyle = $state<KeyCounterStyle>(getSetting(SETTINGS_SCHEMA.keyCounterStyle))
+  // #198：导入的旧版皮肤对齐 lazer / stable（官方没有这一项，所有者裁定；缺省 stable）。读写都经 `legacyFidelity.ts`。
+  let legacySkinFidelity = $state<LegacySkinFidelity>(readStoredFidelity(getSetting(SETTINGS_SCHEMA.legacySkinFidelity)))
   // 40：「始终显示游玩排行榜」（官方 `HUDSettings.cs:45-48`，`OsuSetting.GameplayLeaderboard`，默认开）；游玩里按 Tab 切的是同一个设置。
   let gameplayLeaderboardEnabled = $state(getSetting(SETTINGS_SCHEMA.gameplayLeaderboardEnabled))
   // 13hm：「必须按住键才能暂停游玩」「始终显示按住以暂停按钮」（官方 `HUDSettings.cs:49-58`，`OsuSetting.AlwaysRequireHoldingForPause` / `AlwaysShowHoldForMenuButton`，都默认关）。
@@ -197,6 +210,8 @@
   // 18b 段 C：taiko 命中动画两行（官方 `TaikoSettingsSubsection.cs:35-52`，`fetched-fc819e0`）。游玩中的渲染器每帧直接读这两项，改了立即生效。
   let taikoHitAnimationsEnabled = $state(getSetting(SETTINGS_SCHEMA.taikoHitAnimations))
   let taikoRateAdjustedHitAnimation = $state(getSetting(SETTINGS_SCHEMA.taikoRateAdjustedHitAnimation))
+  // #159：taiko 纵向下落轨道（官方没有）。游玩中的渲染器订阅它，改了立即重排。
+  let taikoVerticalTrack = $state<TaikoVerticalTrackSetting>(getSetting(SETTINGS_SCHEMA.taikoVerticalTrack))
   // 20b B 段：规则集 → osu!mania 三项（官方 `ManiaSettingsSubsection.cs:34-53`）。同样：开机从单例读一次，改动即写。
   let maniaScrollDirection = $state<ScrollDirection>(getSetting(SETTINGS_SCHEMA.maniaScrollDirection))
   let maniaScrollSpeed = $state(getSetting(SETTINGS_SCHEMA.maniaScrollSpeed))
@@ -205,7 +220,7 @@
   let cursorRotationEnabled = $state(getSetting(SETTINGS_SCHEMA.cursorRotation))
   let menuCursorSize = $state(getSetting(SETTINGS_SCHEMA.menuCursorSize))
   // 50h：同一小节的视差复选（官方 `GeneralSettings.cs:38-42`）。视差容器每帧读设置单例，改了立即生效。
-  let menuParallaxEnabled = $state(getSetting(SETTINGS_SCHEMA.menuParallax))
+  let menuParallaxScale = $state(getSetting(SETTINGS_SCHEMA.menuParallaxScale))
   // 17c：游玩 → 输入三项（官方 `Gameplay/InputSettings.cs:24-42`）与规则集 → osu! 五项（官方 `OsuSettingsSubsection.cs:30-55`）。游玩中的渲染器每帧直接读，改了立即生效。
   let gameplayCursorSize = $state(getSetting(SETTINGS_SCHEMA.gameplayCursorSize))
   let autoCursorSize = $state(getSetting(SETTINGS_SCHEMA.autoCursorSize))
@@ -219,7 +234,10 @@
 
   // 32c 第一阶段：搜索（故事 315）。规则与关键词见 `settingsSearch.ts` 头注释。
   let query = $state('')
-  const search = $derived(searchSettings(query))
+  // #159：触屏专用的两项（图形 > 渲染）只在触屏设备上参与搜索与渲染；桌面上的条目表与原来相同。
+  const touchDevice = $derived($deviceProfile.input === 'touch')
+  const fullscreenSupported = typeof document !== 'undefined' && fullscreenAvailable(document)
+  const search = $derived(searchSettings(query, undefined, undefined, settingsItemsForDevice(touchDevice, fullscreenSupported)))
   let searchEl: HTMLInputElement | null = $state(null)
 
   // 123（E-08、E-09、E-13）：滚动容器、常驻的搜索条、侧栏当前分区、点击跳转的滚动动画。
@@ -234,7 +252,10 @@
   /** 123：设置页常驻之后，镜像值不能只在挂载时读一次——外面（游玩里的快捷键、音量浮层、偏移向导）改了存储，这里要在每次展开时重读。 */
   function resyncFromStore(): void {
     fpsMeterEnabled = getSetting(SETTINGS_SCHEMA.fpsMeterEnabled)
+    touchPerformanceProfile = getSetting(SETTINGS_SCHEMA.touchPerformanceProfile)
     keyCounterEnabled = getSetting(SETTINGS_SCHEMA.keyCounterEnabled)
+    keyCounterStyle = getSetting(SETTINGS_SCHEMA.keyCounterStyle)
+    legacySkinFidelity = readStoredFidelity(getSetting(SETTINGS_SCHEMA.legacySkinFidelity))
     gameplayLeaderboardEnabled = getSetting(SETTINGS_SCHEMA.gameplayLeaderboardEnabled)
     alwaysRequireHoldingForPause = getSetting(SETTINGS_SCHEMA.alwaysRequireHoldingForPause)
     alwaysShowHoldForMenuButton = getSetting(SETTINGS_SCHEMA.alwaysShowHoldForMenuButton)
@@ -269,12 +290,13 @@
     fadePlayfieldWhenHealthLow = getSetting(SETTINGS_SCHEMA.fadePlayfieldWhenHealthLow)
     taikoHitAnimationsEnabled = getSetting(SETTINGS_SCHEMA.taikoHitAnimations)
     taikoRateAdjustedHitAnimation = getSetting(SETTINGS_SCHEMA.taikoRateAdjustedHitAnimation)
+    taikoVerticalTrack = getSetting(SETTINGS_SCHEMA.taikoVerticalTrack)
     maniaScrollDirection = getSetting(SETTINGS_SCHEMA.maniaScrollDirection)
     maniaScrollSpeed = getSetting(SETTINGS_SCHEMA.maniaScrollSpeed)
     maniaTimingColouring = getSetting(SETTINGS_SCHEMA.maniaTimingBasedNoteColouring)
     cursorRotationEnabled = getSetting(SETTINGS_SCHEMA.cursorRotation)
     menuCursorSize = getSetting(SETTINGS_SCHEMA.menuCursorSize)
-    menuParallaxEnabled = getSetting(SETTINGS_SCHEMA.menuParallax)
+    menuParallaxScale = getSetting(SETTINGS_SCHEMA.menuParallaxScale)
     gameplayCursorSize = getSetting(SETTINGS_SCHEMA.gameplayCursorSize)
     autoCursorSize = getSetting(SETTINGS_SCHEMA.autoCursorSize)
     gameplayCursorDuringTouch = getSetting(SETTINGS_SCHEMA.gameplayCursorDuringTouch)
@@ -385,6 +407,22 @@
     { value: 'hideDuringGameplay', label: t(SettingsScreenStrings.hudHideDuringGameplay) },
     { value: 'never', label: t(SettingsScreenStrings.hudNever) },
   ])
+  const KEY_COUNTER_STYLE_OPTIONS = $derived<readonly { value: KeyCounterStyle; label: string }[]>([
+    { value: 'classic', label: t(SettingsScreenStrings.keyCounterStyleClassic) },
+    { value: 'flow', label: t(SettingsScreenStrings.keyCounterStyleFlow) },
+  ])
+  const LEGACY_SKIN_FIDELITY_OPTIONS = $derived<readonly { value: LegacySkinFidelity; label: string }[]>([
+    { value: 'lazer', label: t(SettingsScreenStrings.skinLegacyFidelityLazer) },
+    { value: 'stable', label: t(SettingsScreenStrings.skinLegacyFidelityStable) },
+  ])
+  function onLegacySkinFidelityChange(value: LegacySkinFidelity): void {
+    legacySkinFidelity = value
+    setLegacySkinFidelity(value)
+  }
+  function onKeyCounterStyleChange(value: KeyCounterStyle): void {
+    keyCounterStyle = value
+    setSetting(SETTINGS_SCHEMA.keyCounterStyle, keyCounterStyle)
+  }
   const MOD_HOTKEY_STYLE_OPTIONS = $derived<readonly { value: HotkeyStyle; label: string }[]>([
     { value: 'sequential', label: t(SongSelectStrings.modsHotkeySequential) },
     { value: 'classic', label: t(SongSelectStrings.modsHotkeyClassic) },
@@ -476,6 +514,15 @@
   }
   /** 偏移值「-26 ms」：数字定宽，单位 `ms` 保持自然宽（`m` 的前进宽是 `0` 的 1.64 倍，塞进数字格会和 `s` 叠在一起）。 */
   const OFFSET_VALUE_PLAIN: readonly string[] = [...DEFAULT_NEVER_FIXED_WIDTH, 'm', 's']
+  const TAIKO_VERTICAL_TRACK_OPTIONS = $derived<readonly { value: TaikoVerticalTrackSetting; label: string }[]>([
+    { value: 'auto', label: t(SettingsScreenStrings.taikoVerticalTrackAuto) },
+    { value: 'always', label: t(SettingsScreenStrings.taikoVerticalTrackAlways) },
+    { value: 'never', label: t(SettingsScreenStrings.taikoVerticalTrackNever) },
+  ])
+  function onTaikoVerticalTrackChange(value: TaikoVerticalTrackSetting): void {
+    taikoVerticalTrack = value
+    setSetting(SETTINGS_SCHEMA.taikoVerticalTrack, taikoVerticalTrack)
+  }
   function onManiaScrollDirectionChange(value: ScrollDirection): void {
     maniaScrollDirection = value
     setSetting(SETTINGS_SCHEMA.maniaScrollDirection, maniaScrollDirection)
@@ -505,9 +552,14 @@
     cursorRotationEnabled = !cursorRotationEnabled
     setSetting(SETTINGS_SCHEMA.cursorRotation, cursorRotationEnabled)
   }
-  function toggleMenuParallax(): void {
-    menuParallaxEnabled = !menuParallaxEnabled
-    setSetting(SETTINGS_SCHEMA.menuParallax, menuParallaxEnabled)
+  /** 视差量滑条（官方 `FormSliderBar<float>`，0–2、步长 0.1，`OsuConfigManager.cs:141`）。 */
+  function onMenuParallaxScaleInput(e: Event): void {
+    menuParallaxScale = Number((e.currentTarget as HTMLInputElement).value)
+    setSetting(SETTINGS_SCHEMA.menuParallaxScale, menuParallaxScale)
+  }
+  /** 值标签照官方 `LabelFormat = v => v == 0 ? CommonStrings.Disabled : FormSliderBar<float>.DefaultLabelFormat(v, true)`（`GeneralSettings.cs:41-42`、`AudioSettings.cs:29`）：0 显示「已禁用」，其余按百分比。 */
+  function zeroIsDisabledLabel(v: number): string {
+    return v === 0 ? t(SettingsScreenStrings.valueDisabled) : `${Math.round(v * 100)}%`
   }
   /** 菜单光标大小的值标签：与游玩光标大小同一个官方格式（`GeneralSettings.cs:36` 的 `LabelFormat = v => $"{v:0.##}x"`）。 */
   function onMenuCursorSizeInput(e: Event): void {
@@ -595,6 +647,30 @@
     setSetting(SETTINGS_SCHEMA.fpsMeterEnabled, fpsMeterEnabled)
   }
 
+  // #159：触屏流畅档（`platform/mobileQuality.ts`）与全屏按钮（`platform/screenControls.ts`）。全屏被拒（内嵌 WebView 不给）时按钮置灰、下面写一句原因。
+  let touchPerformanceProfile = $state(getSetting(SETTINGS_SCHEMA.touchPerformanceProfile))
+  let fullscreenOn = $state(typeof document !== 'undefined' && isFullscreen(document))
+  let fullscreenDenied = $state(false)
+  function toggleTouchPerformance(): void {
+    touchPerformanceProfile = !touchPerformanceProfile
+    setSetting(SETTINGS_SCHEMA.touchPerformanceProfile, touchPerformanceProfile)
+  }
+  async function onFullscreenClick(): Promise<void> {
+    const outcome = await toggleFullscreen(document)
+    if (outcome === 'denied' || outcome === 'unavailable') fullscreenDenied = true
+    fullscreenOn = isFullscreen(document)
+  }
+  $effect(() => {
+    if (!fullscreenSupported) return
+    const sync = (): void => void (fullscreenOn = isFullscreen(document))
+    document.addEventListener('fullscreenchange', sync)
+    document.addEventListener('webkitfullscreenchange', sync)
+    return () => {
+      document.removeEventListener('fullscreenchange', sync)
+      document.removeEventListener('webkitfullscreenchange', sync)
+    }
+  })
+
   function toggleReplaySettingsOverlay(): void {
     replaySettingsOverlayEnabled = !replaySettingsOverlayEnabled
     setSetting(SETTINGS_SCHEMA.replaySettingsOverlay, replaySettingsOverlayEnabled)
@@ -675,15 +751,17 @@
       pushError(t(SettingsScreenStrings.skinReadFailed))
       return
     }
-    // 解析、起名、判重、写库都在 `importSkin` 里，只进库、不切换；列表由 `onLibraryChanged` 订阅同步，这里不持有第二份状态。
+    // 解析、起名、判重、写库都在 `importSkin` 里；列表由 `onLibraryChanged` 订阅同步，这里不持有第二份状态。
     const result = await importSkin(file.name, bytes)
     if (!result.ok) {
       pushError(t(SettingsScreenStrings.skinLoadFailed, { error: result.error }))
       return
     }
     skinImportStatus = result.name
-    // 与窗口拖放同一形态（官方 `RealmArchiveModelImporter.cs:181-189`）：完成通知点了才切到它。
-    pushInfo(`${t(StorageStrings.skinImportedOne, { name: result.displayName })}${t(StorageStrings.skinClickToUse)}`, { onActivate: () => void selectSkin(result.id) })
+    // #170：导入成功就切到它，通知写明已在用（与窗口拖放单个皮肤同一形态，`importFlow.ts` 的 `runSkins`）。有意偏离官方：官方完成通知点了才切
+    // （`RealmArchiveModelImporter.cs:183-190`、`OsuGame.cs:1076`）。换回去是上面「当前皮肤」下拉一步。
+    await selectSkin(result.id)
+    pushInfo(`${t(StorageStrings.skinImportedOne, { name: result.displayName })}${t(StorageStrings.skinNowUsing)}`)
   }
 
   /** 下拉选了一项。选「随机皮肤」时下拉的值不变（受控组件，`value` 仍是当前皮肤），再随机选一套：「随机」这一项从不成为当前皮肤
@@ -776,7 +854,7 @@
       case 'skins':
         return deleteAllSkins()
       case 'scores':
-        return withRoamCleared('scores', afterLocalLibraryChange(() => deleteAllScores(scoreStore)))
+        return withRoamCleared('scores', afterLocalLibraryChange(() => deleteAllScoresOfEveryMode()))
       case 'mod-presets':
         return afterModPresetsChange(() => deleteAllModPresets(modPresetStore))
     }
@@ -912,6 +990,24 @@
   /** 侧栏点击：滚到对应分区（官方 `SettingsPanel.cs:286-296`，`SectionsContainer.ScrollTo(section)`）。
    *  不用浏览器的 `behavior: 'smooth'`：它的时长因平台而异（远端 Linux 约 1 s、本机 Windows 一帧瞬跳）。官方是指数衰减追目标（每毫秒 exp(−0.01)，90% 约 230 ms，
    *  `ScrollContainer.cs:110`、`:555`），目标是分区顶落在可视高度 10% 处（`SectionsContainer.cs:41-45`、`:195-198`）；这里逐帧按时间积分，目标每帧重算（分区高度变了也跟得上）。 */
+  // #192 U2：竖屏的分区标签横排、可横向滚动；当前分区（点标签或滚正文时变）的标签滚进标签条可见的范围里。
+  const portraitLayout = $derived($phoneLayout === 'portrait')
+  let navEl = $state<HTMLElement | null>(null)
+  $effect(() => {
+    const id = currentSection
+    const nav = navEl
+    if (!portraitLayout || !nav || !open) return
+    untrack(() => {
+      const item = nav.querySelector<HTMLElement>(`[data-testid="settings-nav-${id}"]`)
+      if (!item) return
+      const left = item.offsetLeft
+      const right = left + item.offsetWidth
+      const pad = 16
+      if (left - pad < nav.scrollLeft) nav.scrollTo({ left: Math.max(0, left - pad), behavior: 'smooth' })
+      else if (right + pad > nav.scrollLeft + nav.clientWidth) nav.scrollTo({ left: right + pad - nav.clientWidth, behavior: 'smooth' })
+    })
+  })
+
   function scrollToSection(id: SettingsSectionId): void {
     const body = bodyEl
     if (!body) return
@@ -995,8 +1091,9 @@
     uiSounds.play({ sample: 'settingsPopIn', pan: -SFX_STEREO_STRENGTH, tag: 'settings-pop-in' })
     // 打开即聚焦搜索框（官方 `SettingsPanel.PopIn`：`SearchTextBox.TakeFocus()`，`SettingsPanel.cs:190-191`）。抽屉外壳的 `data-shown` 在 App 的同一轮 effect 里翻，
     // 聚焦要等它翻完（`content-visibility: hidden` 的内容聚焦不了）。不让浏览器把搜索框滚进视野：搜索条常驻在顶部，滚动位置是用户留下的。
+    // #192 U2：触屏上不抢焦点：一聚焦屏幕键盘就弹起来盖住半个抽屉。官方同样如此（`FocusedTextBox.TakeFocus` 在屏幕键盘会盖住游戏窗口的设备上什么也不做，`FocusedTextBox.cs:22`、`:29-35`）。
     void tick().then(() => {
-      if (open) searchEl?.focus({ preventScroll: true })
+      if (open && !$touchTargets) searchEl?.focus({ preventScroll: true })
       updateCurrentSection()
     })
   }
@@ -1127,6 +1224,8 @@
   style={subPanelMotionVars}
   data-theme="settings"
   data-testid="settings-screen"
+  data-phone-layout={$phoneLayout ?? undefined}
+  data-touch={$touchTargets ? '' : undefined}
   bind:this={rootEl}
   use:settingControlSounds
   role="dialog"
@@ -1136,7 +1235,11 @@
   onkeydown={onDrawerKeydown}
 >
   <div class="settings-beat-glow" aria-hidden="true" bind:this={glowEl}></div>
-  <nav class="settings-nav" aria-label={t(SettingsScreenStrings.sections)} inert={subPanelOpen} data-testid="settings-nav">
+  {#if portraitLayout && onClose}
+    <!-- #192 U2：竖屏顶栏（共用的 `OverlayHeader`：标题与屏内可见的 ×，热区 44）。抽屉在工具栏之下，不用再让顶部安全区。正文里的页头在竖屏不显示。 -->
+    <OverlayHeader title={t(SettingsScreenStrings.title)} closeLabel={t(SettingsScreenStrings.close)} onclose={onClose} safeTop={false} testid="settings" />
+  {/if}
+  <nav class="settings-nav" aria-label={t(SettingsScreenStrings.sections)} inert={subPanelOpen} data-testid="settings-nav" bind:this={navEl}>
     {#each SETTINGS_SECTIONS as section (section.id)}
       <!-- 123（E-09）：当前分区的按钮有选中态（官方 `SidebarIconButton.cs:116-134`：选中条 + 文字变亮；悬停淡入背景 `SidebarButton.cs:45-48`）。 -->
       <button
@@ -1167,12 +1270,12 @@
     onpointerdown={onUserScrollIntent}
     data-testid="settings-body"
   >
-    <header>
+    <header hidden={portraitLayout && onClose !== undefined}>
       <div class="settings-heading">
         <h1>{t(SettingsScreenStrings.title)}</h1>
         <p class="settings-subtitle" data-testid="settings-subtitle">{t(SettingsScreenStrings.subtitle)}</p>
       </div>
-      {#if onClose}
+      {#if onClose && !portraitLayout}
         <button type="button" class="settings-close" onclick={onClose} data-testid="settings-close">{t(SettingsScreenStrings.close)}</button>
       {/if}
     </header>
@@ -1209,7 +1312,8 @@
           onclick={() => onRunSetupWizard?.()}
           data-testid="settings-run-setup-wizard"
         >
-          {settingsItemLabel('run-setup-wizard')}
+          <!-- #10 A19（官方 2716707 `QuickActionSettings.cs`）：会打开别的界面的按钮，文字后补省略号（只在按钮上，搜索与标签不带）。 -->
+          {settingsItemLabel('run-setup-wizard')}...
         </button>
         <!-- 86：这两个外链指向公开源码仓 `LingXuanYin/suwebo`（地址在 `projectLinks.ts`）。#153 起任何构建都渲染，没有隐藏开关。 -->
         <a
@@ -1283,7 +1387,7 @@
         </SettingItem>
         <div class="skin-actions">
           <button type="button" class="skin-action-button" disabled={skinIsBuiltin} onclick={openSkinRename} bind:this={skinRenameButtonEl} data-testid="settings-skin-rename">
-            {t(SettingsScreenStrings.skinRename)}
+            {t(SettingsScreenStrings.skinRename)}...
           </button>
           <button type="button" class="skin-delete-button" disabled={skinIsBuiltin} onclick={() => (skinDeleteOpen = true)} bind:this={skinDeleteEl} data-testid="settings-skin-restore-default">
             {t(SettingsScreenStrings.skinDelete)}
@@ -1320,6 +1424,16 @@
           returnFocus={returnFocusAfterSkinDelete}
         />
       </div>
+      <!-- #198：导入的旧版皮肤对齐 lazer / stable（官方没有对应物，所有者裁定）。改了即时生效；内置皮肤不受影响。 -->
+      <SettingItem id="skin-legacy-fidelity" hidden={!search.itemVisible['skin-legacy-fidelity']} atDefault={atDefaultOf(legacySkinFidelity, SETTINGS_SCHEMA.legacySkinFidelity)} onRevert={() => (legacySkinFidelity = readStoredFidelity(revertSetting(SETTINGS_SCHEMA.legacySkinFidelity)))}>
+      <div class="select-row" hidden={!search.itemVisible['skin-legacy-fidelity']}>
+        <span id="settings-skin-legacy-fidelity-label">{settingsItemLabel('skin-legacy-fidelity')}</span>
+        <span class="select-field">
+          <Dropdown variant="form" unit="var(--s1)" testid="settings-skin-legacy-fidelity" labelledby="settings-skin-legacy-fidelity-label" describedby="settings-skin-legacy-fidelity-note" value={legacySkinFidelity} options={LEGACY_SKIN_FIDELITY_OPTIONS} onchange={onLegacySkinFidelityChange} />
+        </span>
+      </div>
+      </SettingItem>
+      <p class="setting-note" id="settings-skin-legacy-fidelity-note" hidden={!search.itemVisible['skin-legacy-fidelity']} data-testid="settings-skin-legacy-fidelity-note">{t(SettingsScreenStrings.skinLegacyFidelityHint)}</p>
       <!-- 123（E-17）：导入控件不再用浏览器原生文件框（「选择文件 / 未选择任何文件」由浏览器按系统语言显示，不跟站内语言）：按钮与状态行都是站内文案，原生 input 留在底下收文件。
            状态行：没导入过写「还没有导入皮肤」，导入成功写「已导入「名字」」。官方 `SkinSection.cs` 里没有导入控件，没有对应物。 -->
       <!-- 小红书小工具版：容器的文件选择器只能选图片与视频，皮肤导入不出现。 -->
@@ -1364,7 +1478,7 @@
           onclick={openKeybindsSubPanel}
           data-testid="settings-keybinds-configure"
         >
-          {settingsItemLabel('keybinds-configure')}
+          {settingsItemLabel('keybinds-configure')}...
         </button>
       </div>
       <div class="settings-subsection" data-testid="settings-subsection-input-mouse" hidden={!search.subsectionVisible['input-mouse']}>
@@ -1422,10 +1536,20 @@
           <span data-testid="settings-menu-cursor-size-value">{@render fixedValue(cursorSizeLabel(menuCursorSize))}</span>
         </label>
         </SettingItem>
-        <SettingItem id="menu-parallax" hidden={!search.itemVisible['menu-parallax']} atDefault={atDefaultOf(menuParallaxEnabled, SETTINGS_SCHEMA.menuParallax)} onRevert={() => (menuParallaxEnabled = revertSetting(SETTINGS_SCHEMA.menuParallax))}>
-        <label class="toggle-row" hidden={!search.itemVisible['menu-parallax']}>
-          <input type="checkbox" checked={menuParallaxEnabled} onchange={toggleMenuParallax} data-testid="settings-menu-parallax-toggle" />
-          {settingsItemLabel('menu-parallax')}
+        <SettingItem id="menu-parallax" hidden={!search.itemVisible['menu-parallax']} atDefault={atDefaultOf(menuParallaxScale, SETTINGS_SCHEMA.menuParallaxScale)} onRevert={() => (menuParallaxScale = revertSetting(SETTINGS_SCHEMA.menuParallaxScale))}>
+        <label class="slider-row" hidden={!search.itemVisible['menu-parallax']}>
+          <span class="slider-label">{settingsItemLabel('menu-parallax')}</span>
+          <input
+            type="range"
+            min={MENU_PARALLAX_SCALE_MIN}
+            max={MENU_PARALLAX_SCALE_MAX}
+            step="0.1"
+            value={menuParallaxScale}
+            style:background-image={sliderTrackFill((menuParallaxScale - MENU_PARALLAX_SCALE_MIN) / (MENU_PARALLAX_SCALE_MAX - MENU_PARALLAX_SCALE_MIN))}
+            oninput={onMenuParallaxScaleInput}
+            data-testid="settings-menu-parallax"
+          />
+          <span data-testid="settings-menu-parallax-value">{@render fixedValue(zeroIsDisabledLabel(menuParallaxScale))}</span>
         </label>
         </SettingItem>
         <SettingItem id="hold-to-confirm-delay" hidden={!search.itemVisible['hold-to-confirm-delay']} atDefault={atDefaultOf(uiHoldActivationDelay, SETTINGS_SCHEMA.uiHoldActivationDelay)} onRevert={() => (uiHoldActivationDelay = revertSetting(SETTINGS_SCHEMA.uiHoldActivationDelay))}>
@@ -1527,7 +1651,7 @@
             oninput={onHitSoundPositionalLevelInput}
             data-testid="settings-hitsound-positional-level"
           />
-          <span data-testid="settings-hitsound-positional-level-value">{@render fixedValue(`${Math.round(hitSoundPositionalLevel * 100)}%`)}</span>
+          <span data-testid="settings-hitsound-positional-level-value">{@render fixedValue(zeroIsDisabledLabel(hitSoundPositionalLevel))}</span>
         </label>
         </SettingItem>
         <SettingItem id="always-first-combo-break" hidden={!search.itemVisible['always-first-combo-break']} atDefault={atDefaultOf(alwaysPlayFirstComboBreak, SETTINGS_SCHEMA.alwaysPlayFirstComboBreak)} onRevert={() => (alwaysPlayFirstComboBreak = revertSetting(SETTINGS_SCHEMA.alwaysPlayFirstComboBreak))}>
@@ -1539,6 +1663,51 @@
             data-testid="settings-always-first-combo-break-toggle"
           />
           {settingsItemLabel('always-first-combo-break')}
+        </label>
+        </SettingItem>
+      </div>
+      <div class="settings-subsection" data-testid="settings-subsection-gameplay-background" hidden={!search.subsectionVisible['gameplay-background']}>
+        <h3>{settingsSubsectionTitle('gameplay-background')}</h3>
+        <SettingItem id="background-dim" hidden={!search.itemVisible['background-dim']} atDefault={atDefaultOf(dimLevel, SETTINGS_SCHEMA.dimLevel)} onRevert={() => (dimLevel = revertSetting(SETTINGS_SCHEMA.dimLevel))}>
+        <label class="slider-row" hidden={!search.itemVisible['background-dim']}>
+          <span class="slider-label">{settingsItemLabel('background-dim')}</span>
+          <input
+            type="range"
+            min="0"
+            max="100"
+            value={Math.round(dimLevel * 100)}
+            style:background-image={sliderTrackFill(dimLevel)}
+            oninput={onDimLevelInput}
+            data-testid="settings-background-dim"
+          />
+          <span data-testid="settings-background-dim-value">{@render fixedValue(`${Math.round(dimLevel * 100)}%`)}</span>
+        </label>
+        </SettingItem>
+        <SettingItem id="background-blur" hidden={!search.itemVisible['background-blur']} atDefault={atDefaultOf(blurLevel, SETTINGS_SCHEMA.blurLevel)} onRevert={() => (blurLevel = revertSetting(SETTINGS_SCHEMA.blurLevel))}>
+        <label class="slider-row" hidden={!search.itemVisible['background-blur']}>
+          <span class="slider-label">{settingsItemLabel('background-blur')}</span>
+          <input
+            type="range"
+            min="0"
+            max="100"
+            value={Math.round(blurLevel * 100)}
+            style:background-image={sliderTrackFill(blurLevel)}
+            oninput={onBlurLevelInput}
+            data-testid="settings-background-blur"
+          />
+          <span data-testid="settings-background-blur-value">{@render fixedValue(`${Math.round(blurLevel * 100)}%`)}</span>
+        </label>
+        </SettingItem>
+        <SettingItem id="lighten-during-breaks" hidden={!search.itemVisible['lighten-during-breaks']} atDefault={atDefaultOf(lightenDuringBreaks, SETTINGS_SCHEMA.lightenDuringBreaks)} onRevert={() => (lightenDuringBreaks = revertSetting(SETTINGS_SCHEMA.lightenDuringBreaks))}>
+        <label class="toggle-row" hidden={!search.itemVisible['lighten-during-breaks']}>
+          <input type="checkbox" checked={lightenDuringBreaks} onchange={toggleLightenDuringBreaks} data-testid="settings-lighten-during-breaks-toggle" />
+          {settingsItemLabel('lighten-during-breaks')}
+        </label>
+        </SettingItem>
+        <SettingItem id="fade-playfield-when-health-low" hidden={!search.itemVisible['fade-playfield-when-health-low']} atDefault={atDefaultOf(fadePlayfieldWhenHealthLow, SETTINGS_SCHEMA.fadePlayfieldWhenHealthLow)} onRevert={() => (fadePlayfieldWhenHealthLow = revertSetting(SETTINGS_SCHEMA.fadePlayfieldWhenHealthLow))}>
+        <label class="toggle-row" hidden={!search.itemVisible['fade-playfield-when-health-low']}>
+          <input type="checkbox" checked={fadePlayfieldWhenHealthLow} onchange={toggleFadePlayfieldWhenHealthLow} data-testid="settings-fade-playfield-when-health-low-toggle" />
+          {settingsItemLabel('fade-playfield-when-health-low')}
         </label>
         </SettingItem>
       </div>
@@ -1600,51 +1769,6 @@
         </label>
         </SettingItem>
       </div>
-      <div class="settings-subsection" data-testid="settings-subsection-gameplay-background" hidden={!search.subsectionVisible['gameplay-background']}>
-        <h3>{settingsSubsectionTitle('gameplay-background')}</h3>
-        <SettingItem id="background-dim" hidden={!search.itemVisible['background-dim']} atDefault={atDefaultOf(dimLevel, SETTINGS_SCHEMA.dimLevel)} onRevert={() => (dimLevel = revertSetting(SETTINGS_SCHEMA.dimLevel))}>
-        <label class="slider-row" hidden={!search.itemVisible['background-dim']}>
-          <span class="slider-label">{settingsItemLabel('background-dim')}</span>
-          <input
-            type="range"
-            min="0"
-            max="100"
-            value={Math.round(dimLevel * 100)}
-            style:background-image={sliderTrackFill(dimLevel)}
-            oninput={onDimLevelInput}
-            data-testid="settings-background-dim"
-          />
-          <span data-testid="settings-background-dim-value">{@render fixedValue(`${Math.round(dimLevel * 100)}%`)}</span>
-        </label>
-        </SettingItem>
-        <SettingItem id="background-blur" hidden={!search.itemVisible['background-blur']} atDefault={atDefaultOf(blurLevel, SETTINGS_SCHEMA.blurLevel)} onRevert={() => (blurLevel = revertSetting(SETTINGS_SCHEMA.blurLevel))}>
-        <label class="slider-row" hidden={!search.itemVisible['background-blur']}>
-          <span class="slider-label">{settingsItemLabel('background-blur')}</span>
-          <input
-            type="range"
-            min="0"
-            max="100"
-            value={Math.round(blurLevel * 100)}
-            style:background-image={sliderTrackFill(blurLevel)}
-            oninput={onBlurLevelInput}
-            data-testid="settings-background-blur"
-          />
-          <span data-testid="settings-background-blur-value">{@render fixedValue(`${Math.round(blurLevel * 100)}%`)}</span>
-        </label>
-        </SettingItem>
-        <SettingItem id="lighten-during-breaks" hidden={!search.itemVisible['lighten-during-breaks']} atDefault={atDefaultOf(lightenDuringBreaks, SETTINGS_SCHEMA.lightenDuringBreaks)} onRevert={() => (lightenDuringBreaks = revertSetting(SETTINGS_SCHEMA.lightenDuringBreaks))}>
-        <label class="toggle-row" hidden={!search.itemVisible['lighten-during-breaks']}>
-          <input type="checkbox" checked={lightenDuringBreaks} onchange={toggleLightenDuringBreaks} data-testid="settings-lighten-during-breaks-toggle" />
-          {settingsItemLabel('lighten-during-breaks')}
-        </label>
-        </SettingItem>
-        <SettingItem id="fade-playfield-when-health-low" hidden={!search.itemVisible['fade-playfield-when-health-low']} atDefault={atDefaultOf(fadePlayfieldWhenHealthLow, SETTINGS_SCHEMA.fadePlayfieldWhenHealthLow)} onRevert={() => (fadePlayfieldWhenHealthLow = revertSetting(SETTINGS_SCHEMA.fadePlayfieldWhenHealthLow))}>
-        <label class="toggle-row" hidden={!search.itemVisible['fade-playfield-when-health-low']}>
-          <input type="checkbox" checked={fadePlayfieldWhenHealthLow} onchange={toggleFadePlayfieldWhenHealthLow} data-testid="settings-fade-playfield-when-health-low-toggle" />
-          {settingsItemLabel('fade-playfield-when-health-low')}
-        </label>
-        </SettingItem>
-      </div>
       <div class="settings-subsection" data-testid="settings-subsection-gameplay-hud" hidden={!search.subsectionVisible['gameplay-hud']}>
         <h3>{settingsSubsectionTitle('gameplay-hud')}</h3>
         <SettingItem id="hud-visibility" hidden={!search.itemVisible['hud-visibility']} atDefault={atDefaultOf(hudVisibilityMode, SETTINGS_SCHEMA.hudVisibilityMode)} onRevert={() => (hudVisibilityMode = revertSetting(SETTINGS_SCHEMA.hudVisibilityMode))}>
@@ -1666,6 +1790,14 @@
           <input type="checkbox" checked={keyCounterEnabled} onchange={toggleKeyCounter} data-testid="settings-key-counter-toggle" />
           {settingsItemLabel('key-counter')}
         </label>
+        </SettingItem>
+        <SettingItem id="key-counter-style" hidden={!search.itemVisible['key-counter-style']} atDefault={atDefaultOf(keyCounterStyle, SETTINGS_SCHEMA.keyCounterStyle)} onRevert={() => (keyCounterStyle = revertSetting(SETTINGS_SCHEMA.keyCounterStyle))}>
+        <div class="select-row" hidden={!search.itemVisible['key-counter-style']}>
+          <span id="settings-key-counter-style-label">{settingsItemLabel('key-counter-style')}</span>
+          <span class="select-field">
+            <Dropdown variant="form" unit="var(--s1)" testid="settings-key-counter-style" labelledby="settings-key-counter-style-label" value={keyCounterStyle} options={KEY_COUNTER_STYLE_OPTIONS} onchange={onKeyCounterStyleChange} />
+          </span>
+        </div>
         </SettingItem>
         <SettingItem id="gameplay-leaderboard" hidden={!search.itemVisible['gameplay-leaderboard']} atDefault={atDefaultOf(gameplayLeaderboardEnabled, SETTINGS_SCHEMA.gameplayLeaderboardEnabled)} onRevert={() => (gameplayLeaderboardEnabled = revertSetting(SETTINGS_SCHEMA.gameplayLeaderboardEnabled))}>
         <label class="toggle-row" hidden={!search.itemVisible['gameplay-leaderboard']}>
@@ -1734,12 +1866,12 @@
     </section>
     {/if}
 
-    <!-- 规则集分区（官方 `RulesetSection.cs`，排在游玩之后、音频之前，`SettingsOverlay.cs:44`）：每个规则集一个小节（官方顺序 osu!、taiko、catch、mania），本仓有设置项的是 osu!（17c）、太鼓（18b）与 mania（20b）。 -->
-    {#if sectionMounted('ruleset')}
-    <section data-section="ruleset" data-current={currentSection === 'ruleset'} data-testid="settings-section-ruleset" hidden={!search.sectionVisible.ruleset}>
-      <h2>{settingsSectionTitle('ruleset')}</h2>
+    <!-- 规则集分区（#10 A19，官方 38b9aa5 起 `RulesetSection.cs:11-27`）：不再有「Rulesets」父分区，每个规则集一个顶层分区（标题 = 规则集名，排在游玩之后、音频之前，`SettingsOverlay.cs:44`），
+         分区里只有一个没有标题的小节（`RulesetSettingsSubsection.cs` 的 `Header => string.Empty`、`CreateHeader() => Empty()`）。本仓有设置项的规则集是 osu!、taiko、mania；catch 没有设置项，不建。 -->
+    {#if sectionMounted('osu')}
+    <section data-section="osu" data-current={currentSection === 'osu'} data-testid="settings-section-osu" hidden={!search.sectionVisible.osu}>
+      <h2>{settingsSectionTitle('osu')}</h2>
       <div class="settings-subsection" data-testid="settings-subsection-ruleset-osu" hidden={!search.subsectionVisible['ruleset-osu']}>
-        <h3>{settingsSubsectionTitle('ruleset-osu')}</h3>
         <SettingItem id="osu-snaking-in" hidden={!search.itemVisible['osu-snaking-in']} atDefault={atDefaultOf(osuSnakingIn, SETTINGS_SCHEMA.sliderSnakingIn)} onRevert={() => (osuSnakingIn = revertSetting(SETTINGS_SCHEMA.sliderSnakingIn))}>
         <label class="toggle-row" hidden={!search.itemVisible['osu-snaking-in']}>
           <input type="checkbox" checked={osuSnakingIn} onchange={toggleOsuSnakingIn} data-testid="settings-osu-snaking-in-toggle" />
@@ -1779,8 +1911,13 @@
         </div>
         </SettingItem>
       </div>
+    </section>
+    {/if}
+
+    {#if sectionMounted('taiko')}
+    <section data-section="taiko" data-current={currentSection === 'taiko'} data-testid="settings-section-taiko" hidden={!search.sectionVisible.taiko}>
+      <h2>{settingsSectionTitle('taiko')}</h2>
       <div class="settings-subsection" data-testid="settings-subsection-ruleset-taiko" hidden={!search.subsectionVisible['ruleset-taiko']}>
-        <h3>{settingsSubsectionTitle('ruleset-taiko')}</h3>
         <SettingItem id="taiko-hit-animations" hidden={!search.itemVisible['taiko-hit-animations']} atDefault={atDefaultOf(taikoHitAnimationsEnabled, SETTINGS_SCHEMA.taikoHitAnimations)} onRevert={() => (taikoHitAnimationsEnabled = revertSetting(SETTINGS_SCHEMA.taikoHitAnimations))}>
         <label class="toggle-row" hidden={!search.itemVisible['taiko-hit-animations']} title={t(SettingsScreenStrings.taikoHitAnimationsTooltip)}>
           <input
@@ -1810,9 +1947,22 @@
           {settingsItemLabel('taiko-rate-adjusted-hit-animation')}
         </label>
         </SettingItem>
+        <SettingItem id="taiko-vertical-track" hidden={!search.itemVisible['taiko-vertical-track']} atDefault={atDefaultOf(taikoVerticalTrack, SETTINGS_SCHEMA.taikoVerticalTrack)} onRevert={() => (taikoVerticalTrack = revertSetting(SETTINGS_SCHEMA.taikoVerticalTrack))}>
+        <div class="select-row" hidden={!search.itemVisible['taiko-vertical-track']} title={t(SettingsScreenStrings.taikoVerticalTrackTooltip)}>
+          <span id="settings-taiko-vertical-track-label">{settingsItemLabel('taiko-vertical-track')}</span>
+          <span class="select-field">
+            <Dropdown variant="form" unit="var(--s1)" testid="settings-taiko-vertical-track" labelledby="settings-taiko-vertical-track-label" value={taikoVerticalTrack} options={TAIKO_VERTICAL_TRACK_OPTIONS} onchange={onTaikoVerticalTrackChange} />
+          </span>
+        </div>
+        </SettingItem>
       </div>
+    </section>
+    {/if}
+
+    {#if sectionMounted('mania')}
+    <section data-section="mania" data-current={currentSection === 'mania'} data-testid="settings-section-mania" hidden={!search.sectionVisible.mania}>
+      <h2>{settingsSectionTitle('mania')}</h2>
       <div class="settings-subsection" data-testid="settings-subsection-ruleset-mania" hidden={!search.subsectionVisible['ruleset-mania']}>
-        <h3>{settingsSubsectionTitle('ruleset-mania')}</h3>
         <SettingItem id="mania-scroll-direction" hidden={!search.itemVisible['mania-scroll-direction']} atDefault={atDefaultOf(maniaScrollDirection, SETTINGS_SCHEMA.maniaScrollDirection)} onRevert={() => (maniaScrollDirection = revertSetting(SETTINGS_SCHEMA.maniaScrollDirection))}>
         <div class="select-row" hidden={!search.itemVisible['mania-scroll-direction']}>
           <span id="settings-mania-scroll-direction-label">{settingsItemLabel('mania-scroll-direction')}</span>
@@ -2020,6 +2170,26 @@
           {settingsItemLabel('fps-meter')}
         </label>
         </SettingItem>
+        {#if touchDevice}
+          <!-- #159：触屏设备专用（桌面上不渲染）。 -->
+          <SettingItem id="touch-performance" hidden={!search.itemVisible['touch-performance']} atDefault={atDefaultOf(touchPerformanceProfile, SETTINGS_SCHEMA.touchPerformanceProfile)} onRevert={() => (touchPerformanceProfile = revertSetting(SETTINGS_SCHEMA.touchPerformanceProfile))}>
+          <label class="toggle-row" hidden={!search.itemVisible['touch-performance']}>
+            <input type="checkbox" checked={touchPerformanceProfile} onchange={toggleTouchPerformance} aria-describedby="settings-touch-performance-note" data-testid="settings-touch-performance-toggle" />
+            {settingsItemLabel('touch-performance')}
+          </label>
+          </SettingItem>
+          <p class="setting-note" id="settings-touch-performance-note" hidden={!search.itemVisible['touch-performance']}>{t(PlatformStrings.touchPerformanceNote)}</p>
+          {#if fullscreenSupported}
+            <div class="fullscreen-row" hidden={!search.itemVisible['fullscreen']}>
+              <button type="button" class="fullscreen-button" disabled={fullscreenDenied} aria-describedby={fullscreenDenied ? 'settings-fullscreen-note' : undefined} onclick={() => void onFullscreenClick()} data-testid="settings-fullscreen">
+                {t(fullscreenOn ? PlatformStrings.fullscreenExit : PlatformStrings.fullscreenEnter)}
+              </button>
+              {#if fullscreenDenied}
+                <p class="setting-note" id="settings-fullscreen-note">{t(PlatformStrings.fullscreenDenied)}</p>
+              {/if}
+            </div>
+          {/if}
+        {/if}
       </div>
     </section>
     {/if}
@@ -2522,6 +2692,97 @@
     color: var(--text-muted);
   }
 
+  /* #159 安全区：分区导航让开横屏左侧的刘海，正文的末尾让开底边的手势条（`app.css` 根上的 `--safe-*`，没有这类区域的设备上为 0）。 */
+  .settings-screen[data-phone-layout] .settings-nav {
+    padding-left: calc(var(--s1) * 8 + var(--safe-left));
+  }
+  .settings-screen[data-phone-layout] .settings-body {
+    padding-bottom: calc(var(--s1) * 24 + var(--safe-bottom));
+  }
+
+  /* #192 U2：手机竖屏。不再把桌面的「侧栏 + 内容列」两栏挤进 390 px（#159 的排法：侧栏收到 90 单位、内容约 380 单位），换成竖屏自己的一套：
+   *   - 抽屉铺满视口宽（`App.svelte` 的 `.settings-overlay` 在这里用 `:has` 改宽，不改它的挂载结构；它仍在工具栏之下）；
+   *   - 顶栏：共用的 `OverlayHeader`（标题 + 屏内的 ×，模板里）；
+   *   - 分区导航横排成一条可横向滚动的标签（高 44），当前分区的标签底下一条强调色的线；
+   *   - 正文全宽单列，搜索条照旧贴在正文滚动区顶上。
+   * 改键子面板铺满整块抽屉（它有自己的返回钮）。横屏手机放得下，照官方。长度按 CSS px 给的只有触屏热区（44）与标签条的边距，其余照旧按 `--s1`。 */
+  :global(.settings-overlay:has(> .settings-screen[data-phone-layout='portrait'])) {
+    width: 100vw;
+    max-width: 100vw;
+  }
+  .settings-screen[data-phone-layout='portrait'] {
+    flex-direction: column;
+  }
+  .settings-screen[data-phone-layout='portrait'] .settings-nav,
+  .settings-screen[data-phone-layout='portrait'].subpanel-open .settings-nav {
+    flex: none;
+    flex-direction: row;
+    gap: 0;
+    width: 100%;
+    padding: 0 calc(6px + var(--safe-right)) 0 calc(6px + var(--safe-left));
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  /* 标签条不画滚动条（手指横扫就是它的滚法；条高只有 44，画上滚动条会压住标签）。 */
+  .settings-screen[data-phone-layout='portrait'] .settings-nav::-webkit-scrollbar {
+    display: none;
+  }
+  .settings-screen[data-phone-layout='portrait'] .settings-nav-item,
+  .settings-screen[data-phone-layout='portrait'].subpanel-open .settings-nav-item {
+    flex: none;
+    min-height: 44px;
+    padding: 0 14px;
+    border-radius: 0;
+    font-size: var(--font-size-caption1);
+    text-align: center;
+    white-space: nowrap;
+  }
+  .settings-screen[data-phone-layout='portrait'] .settings-nav-item:lang(en) .settings-nav-label {
+    overflow: visible;
+  }
+  /* 选中线：桌面是左侧的竖条，竖屏换成标签底下的一条（同色、同样的进场缓动）。 */
+  .settings-screen[data-phone-layout='portrait'] .settings-nav-indicator,
+  .settings-screen[data-phone-layout='portrait'].subpanel-open .settings-nav-indicator {
+    top: auto;
+    bottom: 0;
+    left: 14px;
+    right: 14px;
+    width: auto;
+    height: 3px;
+    border-radius: 0;
+    transform: none;
+  }
+  .settings-screen[data-phone-layout='portrait'] .settings-nav-item.selected .settings-nav-indicator {
+    height: 3px;
+  }
+  .settings-screen[data-phone-layout='portrait'] .settings-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    width: 100%;
+    padding: calc(var(--s1) * 16) calc(var(--s1) * 16 + var(--safe-right)) calc(var(--s1) * 24 + var(--safe-bottom)) calc(var(--s1) * 16 + var(--safe-left));
+  }
+  .settings-screen[data-phone-layout='portrait'] .settings-search-bar {
+    top: calc(var(--s1) * -16);
+    margin-inline: calc(var(--s1) * -16 - var(--safe-left)) calc(var(--s1) * -16 - var(--safe-right));
+    padding: calc(var(--s1) * 6) calc(var(--s1) * 16 + var(--safe-right)) calc(var(--s1) * 6) calc(var(--s1) * 16 + var(--safe-left));
+  }
+  .settings-screen[data-phone-layout='portrait'] > .settings-subpanel {
+    left: 0;
+    width: 100%;
+  }
+  .settings-screen[data-phone-layout='portrait'] .settings-subpanel-nav {
+    flex-basis: var(--sp-collapsed-width);
+  }
+  .settings-screen[data-phone-layout='portrait'] .settings-subpanel-back {
+    height: var(--sp-collapsed-width);
+  }
+  .settings-screen[data-phone-layout='portrait'] .settings-subpanel-body {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
   /* `hidden` 属性要压过上面各规则里的 `display`（搜索过滤靠它把条目整块藏起来，控件状态保留）。 */
   .settings-screen [hidden] {
     display: none !important;
@@ -2530,7 +2791,7 @@
   /* 视觉验证第 2、3 轮的 `max-width: 60rem` 与居中列已经撤掉：抽屉贴左，与通知托盘在几何上不再冲突（票面「要建什么」5）。 */
 
   /* 页头（123，E-12）：标题 40、副标题 18（Content2 色），官方 `SettingsHeader.cs:44-49`，上下内边距 20（`:40`）。关闭钮取与抽屉里其余按钮同一套样式。 */
-  /* 关闭钮绝对定位在页头右上角（position: absolute），不占副标题的行宽：副标题占满页头宽度，换成更长的译文（英文「change the way su!webo behaves」）时不会为了让位给关闭钮而换行。
+  /* 关闭钮绝对定位在页头右上角（position: absolute），不占副标题的行宽：副标题占满页头宽度，换成更长的译文（英文「change the way osu!next behaves」）时不会为了让位给关闭钮而换行。
    * 官方 `SettingsHeader.cs:27-36`：标题与说明同在一个 RelativeSizeAxes.X 的文本流里，说明占满页头宽度。 */
   header {
     position: relative;
@@ -3013,6 +3274,27 @@
     cursor: default;
   }
 
+  /* #159：触屏设备上的全屏按钮（整行宽，高度与外观同偏移调整、快捷操作的按钮，随设置抽屉的外层单位缩放）。只在触屏设备上渲染。 */
+  .fullscreen-row {
+    margin-top: calc(var(--s1) * 5);
+  }
+
+  .fullscreen-button {
+    width: 100%;
+    height: calc(var(--s1) * 40);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm, 0.25rem);
+    background: var(--surface-3);
+    color: var(--text-primary);
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .fullscreen-button:disabled {
+    opacity: 0.3;
+    cursor: default;
+  }
+
   /* 41：快捷操作的三个按钮（官方 `SettingsButtonV2` = `RoundedButton`，整行宽、高 40，`SettingsButtonV2.cs:17-18`）。按钮之间的间距官方没有单独设（`SettingsSubsection` 的纵向流 spacing 5）；
    * 另两个的底色是官方的 `YellowDark` `eeaa00`、`YellowDarker` `cc6600`（`QuickActionSettings.cs:50`、`:57`；`OsuColour.cs:332-333`）。 */
   .quick-action-button {
@@ -3307,5 +3589,21 @@
     /* `color-mix()` 是给 `var(--warning)` 叠半透明用的标准写法——`--warning` 本身是一个不透明的
      * `hsl()` 值，没有单独的色相分量可以拆出来重新拼一个带 alpha 的版本。 */
     background-image: radial-gradient(ellipse at top, color-mix(in srgb, var(--warning) 50%, transparent), transparent 60%);
+  }
+
+  /* #159 触屏点按目标（`data-touch`）：关闭钮的点击热区（`::after`）、分区导航项与搜索框的高不小于 44 px；版式只在后两者上变高。 */
+  .settings-screen[data-touch] .settings-close::after {
+    content: '';
+    position: absolute;
+    top: min(0px, calc((100% - 44px) / 2));
+    bottom: min(0px, calc((100% - 44px) / 2));
+    left: min(0px, calc((100% - 44px) / 2));
+    right: min(0px, calc((100% - 44px) / 2));
+  }
+  .settings-screen[data-touch] .settings-nav-item {
+    min-height: max(calc(var(--s1) * 46), 44px);
+  }
+  .settings-screen[data-touch] [data-testid='settings-search'] {
+    min-height: 44px;
   }
 </style>

@@ -8,6 +8,7 @@ import {
   PULSE_MIN_FALL_MS,
   panelDepthLayer,
   pulseFlashes,
+  pulseFlashInterval,
   pulseFallMs,
   pulseOpacityAt,
   PANEL_LAYER_TIMING,
@@ -32,6 +33,30 @@ test('43n 脉动：分组标题每 4 拍闪一次、集合面板每 2 拍、难�
   assert.deepEqual(flashes(-2), [true, false, false, false, true, false, false, false])
   assert.deepEqual(flashes(-1), [true, false, true, false, true, false, true, false])
   assert.deepEqual(flashes(0), [true, true, true, true, true, true, true, true])
+})
+
+// ppy/osu PR 38827：闪烁间隔与小节对齐（latest-20261126 Panel.cs:222-251 getFlashInterval）。字面值手算：
+//   4/4：层 1 取 4 的最小质因数 2（剩 2），层 2 取 2（剩 1）→ 间隔 1、2、4。
+//   3/4：层 1 取 3（剩 1），层 2 质因数用完补 2 → 间隔 1、3、6。
+//   6/8：层 1 取 2（剩 3），层 2 取 3（剩 1）→ 1、2、6。
+//   5/4：1、5、10。 7/8：1、7、14。 1/4：层 1 取 value=1 → ≤1 补 2 → 1、2、4。
+test('43n 脉动：闪烁间隔与小节对齐（拍号分子的最小质因数逐层相乘，用完补 2）', () => {
+  const intervals = (bar: number) => [0, -1, -2].map((layer) => pulseFlashInterval(bar, layer))
+  assert.deepEqual(intervals(4), [1, 2, 4])
+  assert.deepEqual(intervals(3), [1, 3, 6])
+  assert.deepEqual(intervals(6), [1, 2, 6])
+  assert.deepEqual(intervals(5), [1, 5, 10])
+  assert.deepEqual(intervals(7), [1, 7, 14])
+  assert.deepEqual(intervals(1), [1, 2, 4])
+  assert.deepEqual(intervals(8), [1, 2, 4])
+})
+
+test('43n 脉动：3/4 下集合面板每 3 拍、分组标题每 6 拍闪；缺省拍号分子 4', () => {
+  const flashes = (layer: number, bar?: number) => Array.from({ length: 7 }, (_, beat) => pulseFlashes(beat, layer, bar))
+  assert.deepEqual(flashes(-1, 3), [true, false, false, true, false, false, true])
+  assert.deepEqual(flashes(-2, 3), [true, false, false, false, false, false, true])
+  assert.deepEqual(flashes(0, 3), [true, true, true, true, true, true, true])
+  assert.deepEqual(flashes(-2), flashes(-2, 4))
 })
 
 test('43n 脉动：负的拍序号（计时点之前的拍）按同一个整除规则（C# 的 beatIndex % 2^n 对负数余数 ≠ 0 才不闪）', () => {

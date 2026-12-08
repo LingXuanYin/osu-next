@@ -24,7 +24,12 @@
   import { AudioClock } from '../engine/AudioClock.ts'
   import { acquirePixiApp, type PixiAppHandle } from '../engine/PixiApp.ts'
   import { deferDisposal, markTeardown, TEARDOWN_MARKS, type DisposalStep } from '../engine/deferredDisposal.ts'
-  import { attachInputCapture, type InputCaptureHandle } from '../engine/InputCapture.ts'
+  import { attachInputCapture, correctedTrackTimeMs, type InputCaptureHandle, type InputCaptureOptions } from '../engine/InputCapture.ts'
+  import { deviceProfile } from '../platform/deviceProfile.ts'
+  import { touchLayerOnFor, touchLayoutFor } from './gameplayTouchLayer.ts'
+  import ManiaTouchOverlay from './touch/ManiaTouchOverlay.svelte'
+  import GameplayTouchPause from './GameplayTouchPause.svelte'
+  import type { ManiaRuleset } from '../modes/mania/ManiaRuleset.ts'
   import { createModeRuleset, createModeRenderer, warmModeRenderer, applySkinToRuleset, attachModeSpecificInput, setTaikoSingleTapGate, type ModeSpecificInputHandle } from '../modes/registry.ts'
   import { visibilityConfigFor } from '../modes/shared/visibilityWiring.ts'
   import type { ModeRuleset, ModeRulesetScoreState, RulesetInputEvent, RulesetSoundEvent } from '../modes/types.ts'
@@ -110,7 +115,7 @@
   import RadioAutoHint from './RadioAutoHint.svelte'
   import { attachRadioArbiter, type RadioArbiter, type RadioArbiterState } from '../replay/radioArbiter.ts'
   import { roamResumeAtMs, type RoamResumeFacts } from '../roam/resumeFromRadio.ts'
-  import { isWindowBlur, playScopeFor, radioAutoAvailability, radioAutoOnStart, radioAutoKeyHit, radioCatchUp, radioCatchingUp, radioSeekKeyAction, rewindFloorMs, rewindKeyAction, rewindTargetMs } from './radioAuto.ts'
+  import { isWindowBlur, playScopeFor, radioAutoAvailability, radioAutoOnStart, radioAutoKeyHit, radioCatchUp, radioCatchingUp, radioWatchKeyAction, rewindFloorMs, rewindKeyAction, rewindTargetMs } from './radioAuto.ts'
   import RewindHint from './RewindHint.svelte'
   import { summarizeRadioRun, type RadioRunSummary } from '../roam/humanSegmentStats.ts'
   import type { JudgementResult } from '../scoring/judgementResult.ts'
@@ -128,6 +133,14 @@
   import { breakShadowTextureUrl } from './breakOverlay/shadowTexture.ts'
   import { breakPeriodsOf, displayPeriodAt, stateAt } from './breakOverlay/breakOverlayModel.ts'
   import { skipIntroTargetMs } from './skipOverlay/skipIntroTarget.ts'
+  // #198「对齐 stable」档 3：导入的 `.osk` + 设置为 stable 时，暂停与失败层的皮肤铺底与按钮图、`play-skip`、开场倒数、休息段 section-pass / fail。
+  // 判断只读 `stableLegacyActive` / `activeStableLegacyLayer()`；素材在 `stablePlay/stablePlayKit.ts` 一次装好，缺哪件哪件回落原生。
+  import { activeStableLegacyLayer, stableLegacyActive } from '../skin/legacyFidelity.ts'
+  import { loadStablePlayKit, type StablePlayKit } from './stablePlay/stablePlayKit.ts'
+  import { stableCountdownAllowedFor, stableCountdownTimings } from './stablePlay/stableCountdown.ts'
+  import StableCountdown from './stablePlay/StableCountdown.svelte'
+  import StableSectionResult from './breakOverlay/StableSectionResult.svelte'
+  import { stableSectionInfoAlpha, stableSectionPassing } from './breakOverlay/stableSection.ts'
   // 37c：尾声跳过——同一个组件，出现与放行条件在 `skipOutro.ts`（规则表在它的头注释里）。
   import { decideOutro, outroSkipOverlayParams } from './skipOverlay/skipOutro.ts'
   import { MODIFIER_KEYS, resolveGlobalBindings, resolveRulesetBindings, slotMatchesExactModifiers, type PhysicalKey, type RulesetKeyBindingOverrides } from '../settings/keybinds.ts'
@@ -142,7 +155,8 @@
   import { determineRateMode, sampleRateMode, type RateMode } from '../mods/rateMode.ts'
   // 22i：mod 设置值。选中集合（实况）或回放携带的 `modSettings`（重看）经 `modSettingsConsumers.ts` 交给各消费方。
   import { deserializeSelectedModSettings, type SelectedModSettings } from '../mods/modSettings.ts'
-  import { accuracyChallengeSettingsOf, adaptiveSpeedInitialRateOf, drawRandomSeed, mutedSettingsOf, resolveRandomSeed, trackTempoOf, visibilitySettingsOf } from '../mods/modSettingsConsumers.ts'
+  import { modRulesetOf } from '../modes/playMode.ts'
+  import { accuracyChallengeSettingsOf, adaptiveSpeedInitialRateOf, drawRandomSeed, mutedSettingsOf, relaxPerfectTimingOf, resolveRandomSeed, trackTempoOf, visibilitySettingsOf } from '../mods/modSettingsConsumers.ts'
   // 23c：变速不变调——DT / HT 不勾 Adjust pitch 时，音轨换成时间伸缩过的那份（worker 里算）。
   import { playTrackCache } from '../audio/playTrackCache.ts'
   import { resultsTrack } from './results/resultsTrack.ts'
@@ -212,8 +226,13 @@
   import { brightnessAt, initialBrightness, retargetBrightness } from './loader/loaderSettingsRules.ts'
   import { BACKGROUND_DIM_BRIGHTNESS } from './loader/loaderTimeline.ts'
   import { registerHook } from '../engine/backdrop/hooks.ts'
+  import { currentBackgroundVideoAllowed } from '../platform/mobileQuality.ts'
   // 21e：实况失败演出的画面（内容层缩放与变灰、背景变暗、红闪、`.hud` 的同一组变换）。数值与出处见 `failVisual.ts`。
   import { failBackdropFactorAt, failContentAt, failRedFlashAlphaWhen, FAIL_VISUAL_DURATION_MS } from './failVisual.ts'
+  // #160: arcade sessions (design section 1, classes A/B/C). `playMode` drives dispatch, `modRuleset` the mod lookups, `hudMode` the HUD.
+  import { hudModeOf, isArcadeMode, sampleRulesetOf, type PlayModeId } from '../modes/playMode.ts'
+  import type { ArcadeModeId } from '../arcade/core/types.ts'
+  import { arcadeKeyCounterActions, arcadeMeterWindows, recorderConverterVersion, replayRefusal } from '../arcade/shell/gameplayArcade.ts'
 
   /** 镜像官方 `Player.PauseCooldownDuration`：本地游玩状态为 playing 时，距上次暂停不足这么多毫秒谱面时间，
    *  `requestPause` 会被 `gameplayPlayState.ts` 拒绝（判据见 `localPlayingState.ts` 的 `isPauseCooldownActive`；break 里不冷却）。 */
@@ -311,6 +330,8 @@
      *  `initialAuto`：开局就交给电台自动（漫游里选了 AT：实况局、自动开着，随时可接手）。不传 = 与此前完全一致。
      *  `resume`（#135）：放行之后读一次，壳层在放行那一刻记下的接续材料（`roam/resumeFromRadio.ts`）；为 `null` 或不满足条件 = 照常从头开。 */
     roamRadio?: { readonly initialAuto: boolean; readonly resume?: () => RoamResumeFacts | null }
+    /** #160: play this beatmap (any source mode) in an arcade mode. Not given = the official ruleset of `beatmap.general.mode`, exactly as before. */
+    arcadeMode?: ArcadeModeId
   }
   let {
     beatmap: beatmapProp,
@@ -341,6 +362,7 @@
     roamSave,
     onRoamSave,
     roamRadio,
+    arcadeMode: arcadeModeProp,
   }: Props = $props()
 
   // 47r：一局的谱面、音频、mod、回放，在这个组件实例的整个生命周期里保持挂载那一刻的值（一局之内它们本来也不会变：`App.svelte` 对每一局都换一个新的 `screen` 对象，
@@ -358,6 +380,11 @@
   const replay = untrack(() => replayProp)
   const autoplay = untrack(() => autoplayProp)
   const playedAtMs = untrack(() => playedAtMsProp)
+  // #160: the mode this session plays (an arcade mode, or the official ruleset of the beatmap), the mod host and the HUD layout.
+  // For official sessions all three equal `beatmap.general.mode`, so every rewritten call below is unchanged for them.
+  const playMode: PlayModeId = untrack(() => arcadeModeProp) ?? beatmap.general.mode
+  const modRuleset = modRulesetOf(playMode)
+  const hudMode = hudModeOf(playMode)
 
   // 32b 号票：按键计数器 HUD 的动作 id 列表——按当前模式的默认动作集合给（`keybinds.ts` 里
   // `OsuAction`/`TaikoAction`/`CatchAction`/`ManiaAction` 四个联合类型逐字照抄，mania 按 CS 换算
@@ -386,7 +413,7 @@
   // 22f：RD 的种子（官方 `Seed.Value ??= RNG.Next()`，每个 `Player` 在克隆出来的 mod 上各取一次，`Player.cs:229`）：实况与 autoplay 在这里把空种子写成本局的值，
   // 录下的回放携带它，重看读回同一个值；选中的设置不被改写。重开（16d：App 新挂一个 Gameplay，对应官方新建一个 `Player`）时这里重新抽一个。设置里已有种子则沿用。重看时读回放携带的，不抽。
   const randomSeedRoll = drawRandomSeed()
-  const effectiveModSettings = $derived(replay ? deserializeSelectedModSettings(replay.mode, replay.modSettings) : resolveRandomSeed(beatmap.general.mode, mods, modSettings, () => randomSeedRoll))
+  const effectiveModSettings = $derived(replay ? deserializeSelectedModSettings(modRulesetOf(replay.mode), replay.modSettings) : resolveRandomSeed(modRuleset, mods, modSettings, () => randomSeedRoll))
   // HR/EZ 在会话构造时烤进谱面（`applyModsToBeatmap` 对空 mods 原样返回同一个引用，零开销）；
   // DT/HT/NC/DC 不在这里生效——它们只通过下面的 `clockRateForMods` 影响时钟速率，命中窗口/AR/HP
   // 全部停留在谱面时间，不做二次缩放（`applyModsToBeatmap.ts` 头注释"两类 mod 不要混"）。
@@ -397,15 +424,16 @@
   // 22h-2：可见性类 mod（HD / FL / CO / FI）的渲染配置——首局与重开两处 `createModeRenderer` 传同一份（休息段与游玩开始时刻读烤过 mods 的谱面）。
   // 32d 2a：首个物件增强可见读设置值（游玩开始时读一次；`screen-local`，见 schema.ts）。
   const visibilityConfig = $derived(
-    visibilityConfigFor(beatmap.general.mode, effectiveMods, playedBeatmap, {
-      ...visibilitySettingsOf(beatmap.general.mode, effectiveModSettings),
+    visibilityConfigFor(modRuleset, effectiveMods, playedBeatmap, {
+      ...visibilitySettingsOf(modRuleset, effectiveModSettings),
       increaseFirstObjectVisibility: getSetting(SETTINGS_SCHEMA.increaseFirstObjectVisibility),
     }),
   )
   // 109：普通常量，不是 `$derived`。`replay` / `autoplay` 是上面 `untrack` 定住的常量，这个值一局之内不会变；主循环与各处回调直接读它，不经过 Svelte 的派生。
   const isWatching = Boolean(replay) || autoplay
   // #87 电台自动：漫游的实况局才有（`available`），RX / AP / AS / CN 下与观看局不可用（`blocked`，失焦照旧暂停），其余一切照旧（`none`）。一局之内不变。
-  const radioAvailability = untrack(() => radioAutoAvailability({ roam: roamRadio !== undefined, watching: isWatching, mods: effectiveMods }))
+  // #160: no radio auto in arcade sessions (roam does not start them yet).
+  const radioAvailability = untrack(() => (isArcadeMode(playMode) ? 'none' : radioAutoAvailability({ roam: roamRadio !== undefined, watching: isWatching, mods: effectiveMods })))
   const radioInitialAuto = untrack(() => roamRadio?.initialAuto === true)
   /** 裁决（`available` 的局装配时建，见 `armRulesetForRun`）；不是 `$state`，模板读下面的镜像。 */
   let radioArbiter: RadioArbiter | null = null
@@ -618,6 +646,8 @@
   /** 故事板视频的来源（官方 `DrawableStoryboardVideo.cs`，每个 Video 层元素各一份）：字节从这一局完整解压的 `archive` 里按元素自己的路径取，MIME 取自各自路径的扩展名。
    *  取不到（文件缺失、扩展名不在官方白名单）返回空，只影响那一条，退回静态背景。 */
   function resolveStoryboardVideo(video: StoryboardVideo): StoryboardVideoOptions | null {
+    // #159：触屏流畅档开着时不播视频，退回静态背景（`platform/mobileQuality.ts`）；桌面恒照常。
+    if (!currentBackgroundVideoAllowed()) return null
     const mime = guessVideoMimeType(video.path)
     const bytes = mime ? resolveStoryboardAsset(video.path) : undefined
     return mime && bytes ? { source: bytes, mime } : null
@@ -708,10 +738,11 @@
   })
 
   // 32b 号票：按键计数器 HUD——挂进 `.hud`，动作 id 按当前模式给（见上方 `keyCounterActionIds`）。
-  const keyCounterActionIdsList = $derived(keyCounterActionIds(beatmap.general.mode, beatmap.difficulty.circleSize))
+  const keyCounterActionIdsList = $derived(arcadeKeyCounterActions(playMode) ?? keyCounterActionIds(beatmap.general.mode, beatmap.difficulty.circleSize))
 
   // 07b：HUD 的输入。判定窗按本局烤过 mods 的难度取（与各 `Ruleset.loadBeatmap` 同一批函数，mania 多两个 mod 乘数）；难度图读物件区间；mania 连击随滚动方向设置换位置。
   const hudMeterWindows = $derived(
+    arcadeMeterWindows(playMode, beatmap.difficulty, effectiveMods) ??
     hitWindowsForMeter(beatmap.general.mode, playedBeatmap.difficulty.overallDifficulty, {
       difficultyMultiplier: maniaHitWindowDifficultyMultiplierForMods(effectiveMods),
       speedMultiplier: maniaHitWindowSpeedMultiplierForMods(effectiveMods, effectiveModSettings),
@@ -768,7 +799,7 @@
   let entryHud = $state<{ scale: number; alpha: number } | null>(null)
   // 36：右上角 mod 显示的图标（官方 `HUDOverlay.ModDisplay.Current = mods`，`HUDOverlay.cs:194`；回放读它自带的 mods）与右上元素组的绘制底边（HUD 单位；回放设置的齿轮贴着它，
   // `ReplaySettingsOverlay.cs:111`）。底边由 `ArgonHud` 量出来告诉这里；还没量到之前（HUD 未挂）为 null。
-  const hudDisplayMods = $derived(displayModsOf(beatmap.general.mode, effectiveMods))
+  const hudDisplayMods = $derived(displayModsOf(modRuleset, effectiveMods))
   let hudTopRightBottom = $state<number | null>(null)
   // 13hm：右下的「按住以暂停」按钮（官方 `HoldForMenuButton`）。控制器管按住进度与「触发」；触发等于官方 `HoldToQuit.Action` = `PerformExitWithConfirmation`（`Player.cs:488`），
   // 在本仓就是 `requestPause('key')`（状态机里已按有无暂停层、回放、失败演出、结算等待分了落点，见 `gameplayPlayState.ts` 头注释）。
@@ -839,6 +870,20 @@
    *  按模式分派（osu! 恒 `null`，只走上面的通用 `input`）。与 `input` 同生命周期：装配/重开/卸载
    *  时一起 attach/detach，暂停时一起 `releaseAll()`（见 `dispatch()`）。 */
   let modeInput: ModeSpecificInputHandle | null = null
+  /** #159：触屏层——只在触屏设备（`deviceProfile.input === 'touch'`）的实况局里挂；桌面、回放、自动游玩不挂，输入与版式不变。
+   *  mania 挂 `ManiaTouchOverlay`（下半屏每列一格）并让渲染器竖屏铺满屏宽；osu! 把触摸指针交给 `InputCapture` 的触点映射。 */
+  const touchLayerOn = $derived(touchLayerOnFor($deviceProfile.input, isWatching))
+  const maniaTouchOn = $derived(touchLayerOn && playMode === 'mania')
+  /** #159：taiko 的触屏鼓区由渲染器自己挂（`TaikoPlayfieldRenderer.attachInput`），这里只用来把「按住以暂停」挪离底部鼓区。 */
+  const taikoTouchOn = $derived(touchLayerOn && playMode === 'taiko')
+  /** #192：触屏上的显式暂停钮（`GameplayTouchPause.svelte`）：触屏设备上，实况局与观看局（自动游玩、回放）、官方模式与街机模式都挂；只在正在玩 / 正在放（观看局停住时也在）时出现。 */
+  const touchPausePhase = $derived.by((): 'live' | 'watching' | 'watchPaused' | null => {
+    if ($deviceProfile.input !== 'touch') return null
+    if (isWatching) return playState === 'playing' ? 'watching' : playState === 'replayPaused' ? 'watchPaused' : null
+    return playState === 'playing' ? 'live' : null
+  })
+  let maniaTouchColumns = $state(0)
+  let maniaTouchRef: ManiaTouchOverlay | undefined = $state()
   /** 25b 号票：按键计数器（`KeyCounterStore`）——所有输入通道在识别出一次判定动作时喂它一次。
    *  32b 修复轮 2 已把 `KeyCounter.svelte` 挂进下面 `.hud`（官方 HUD 内的一部分，不是工具栏），
    *  订阅这个 store 渲染实时数字；这里只负责"输入源喂它"这半件事。一局重开清零，不跨局累计。 */
@@ -970,6 +1015,52 @@
   }
   let skipRun = $state<SkipRun | null>(null)
   let skipRunEpoch = 0
+
+  // #198「对齐 stable」：开关与皮肤的派生值（同步），以及这一层皮肤里 stable 元素的素材（异步装好之前是 null，这段时间画原生样子）。
+  // 换皮肤、改开关都会重新装；旧的一次装完晚到时丢掉（`stableKitGeneration`）。
+  let stableActive = $state(false)
+  let stableKit = $state<StablePlayKit | null>(null)
+  let stableKitGeneration = 0
+  $effect(() =>
+    stableLegacyActive.subscribe((active) => {
+      stableActive = active
+      const generation = ++stableKitGeneration
+      const layer = active ? activeStableLegacyLayer() : null
+      if (layer === null) {
+        stableKit = null
+        return
+      }
+      void loadStablePlayKit(layer).then((kit) => {
+        if (generation === stableKitGeneration) stableKit = kit
+      })
+    }),
+  )
+  /** #198：本局的开场倒数节拍表——stable 开着、本模式有倒数（osu、catch）、谱面的 `Countdown` 不是 none 且放得下时才有（`stableCountdown.ts`）。 */
+  /**
+   * #198 stable：section-pass / fail 显示期间原生休息段中间三样（剩余秒数、剩余时间条、信息块）让位（淡出，图消失后淡回，`stableSectionInfoAlpha`）。
+   * 只在 section 图真的会画出来时：stable 素材已装好、不是 mania（同 `StableSectionResult` 的挂载条件），且皮肤有此刻该画的那一张（按血量选 pass / fail）。其余时候 1。
+   */
+  const stableBreakPeriods = $derived(breakPeriodsOf(playedBeatmap.breaks))
+  function stableBreakCentreAlpha(health: number): number {
+    if (!stableKit || playMode === 'mania') return 1
+    const image = stableSectionPassing(health) ? stableKit.section.pass : stableKit.section.fail
+    return image ? stableSectionInfoAlpha(stableBreakPeriods, trackTimeMs) : 1
+  }
+
+  const stableCountdown = $derived.by(() => {
+    if (!stableActive || !stableCountdownAllowedFor(playMode)) return null
+    const timings = stableCountdownTimings({
+      countdown: playedBeatmap.general.countdown,
+      countdownOffset: playedBeatmap.general.countdownOffset,
+      firstObjectTimeMs: playedBeatmap.hitObjects[0]?.time ?? null,
+      timingPointAt: (ms) => playedBeatmap.controlPoints.timingPointAt(ms),
+    })
+    return timings?.useCountdown ? timings : null
+  })
+  /** #198：倒数与 section 的皮肤音效（游玩音效，走 `SamplePlayer`，见 `playSkinCue` 的注释）。 */
+  function playStableCue(url: string): void {
+    samplePlayer.playSkinCue(url)
+  }
   let skipOverlayRef = $state<ReturnType<typeof SkipOverlay> | undefined>()
   /** 与 `SongSelect.svelte` 的 `heldKeys` 同一套语义：当前按住的非修饰键（修饰键从事件上取），失焦清空。精确修饰键匹配要它。 */
   const heldKeys = new Set<PhysicalKey>()
@@ -1087,6 +1178,7 @@
   function releaseAllHeldInputs(): void {
     input?.releaseAll()
     modeInput?.releaseAll()
+    maniaTouchRef?.releaseAll() // #159
   }
 
   /** 唯一的状态转移入口：算出下一个状态 + 该执行的副作用，再逐个执行副作用。 */
@@ -1102,7 +1194,7 @@
       usesResumeGate,
       pauseCooldownActive: cooldownActive,
       watching: isWatching,
-      restartOnFail: restartOnFail(effectiveMods, beatmap.general.mode, effectiveModSettings),
+      restartOnFail: restartOnFail(effectiveMods, modRuleset, effectiveModSettings),
       // 48a：尾声按钮在场 = 已通关、在等故事板尾声（按钮由帧循环按 `decideOutro` 的 `overlay` 挂摘，`syncOutroOverlay`）。
       awaitingOutro: outroRun !== null,
     })
@@ -1317,7 +1409,7 @@
     const highpass = failHighpass
     if (hasFailed || !handing || !lowpass || !highpass || !handing.isPlaying) return
     handing.setVolume(1)
-    if (isWatching) handing.setUserRate(1)
+    if (isWatching || radioAvailability === 'available') handing.setUserRate(1)
     handing.onGameRampReanchor = null
     const handed = resultsTrack.adopt(handing, () => {
       lowpass.disconnect()
@@ -1349,7 +1441,7 @@
       type: 'requestResume',
       skipResumeGate:
         radioAutoState === 'auto' ||
-        resumeGateSkipped({ mode: beatmap.general.mode, cursorVisibleLastFrame: pausedCursorVisible, cursorInStage: pausedCursorInStage }),
+        resumeGateSkipped({ mode: playMode, cursorVisibleLastFrame: pausedCursorVisible, cursorInStage: pausedCursorInStage }),
     })
   }
 
@@ -1559,10 +1651,10 @@
     return radioAvailability === 'available' && radioAutoState === 'auto' && playState === 'playing'
   }
 
-  function onRadioProgressSeek(timeMs: number): void {
-    if (!radioSeekAllowed()) return
-    radioEverSeeked = true
-    radioSeek(timeMs)
+  /** #170：电台自动交还给真人（接手、F8、暂停菜单关自动）：快进与用户倍速回到 1，真人打的段落总在原速上（同观看局交给结算页时回到 1）。 */
+  function resetRadioPlaybackRate(): void {
+    fastForward.release()
+    if (userRate !== 1) setUserPlaybackRate(1)
   }
 
   /** 这一局的游玩键（seek 键、Backspace 与它撞上时让给游玩；mania 按舞台拆分取作用域，同 `mania/input.ts`）。 */
@@ -1585,11 +1677,12 @@
       return true
     }
     if (textInputFocused || !radioSeekAllowed()) return false
-    const action = radioSeekKeyAction(key, pressed, getSetting(SETTINGS_SCHEMA.globalShortcutOverrides), currentPlayKeys())
+    const action = radioWatchKeyAction(key, pressed, getSetting(SETTINGS_SCHEMA.globalShortcutOverrides), currentPlayKeys())
     if (action === null) return false
     e.preventDefault()
-    radioEverSeeked = true
-    radioSeek(seekTargetMs(trackTimeMs, keyboardSeekAmount(action === 'seekReplayBackward' ? -1 : 1, 1), menuPlayableBounds.endMs))
+    // #170：seek 与 Shift 快进走观看局的同一条路径（`performWatchAction`；seek 经 `requestWatchSeek` 落到 `radioSeek`），按键重复的取舍也同观看局。
+    if (e.repeat && !watchActionAcceptsRepeat(action)) return true
+    performWatchAction(action)
     return true
   }
 
@@ -1639,7 +1732,7 @@
    */
   function handleRulesetInput(event: RulesetInputEvent): void {
     renderer?.onRulesetInput?.(event)
-    feedKeyCounter(keyCounterStore, beatmap.general.mode, event, isWatching || playState === 'playing')
+    feedKeyCounter(keyCounterStore, playMode, event, isWatching || playState === 'playing')
   }
 
   /** 24e 号票：`InputPress.actionId`（`leftButton`/`rightButton`，`InputCapture.ts` 头注释）
@@ -1660,8 +1753,27 @@
    */
   function attachInputsForCurrentRun(el: HTMLDivElement): void {
     if (!clock || !ruleset || !renderer) return
-    const mode = beatmap.general.mode
+    const mode = playMode
     const currentClock = clock
+    // #159：触屏层开着时，osu! 的触摸指针走触点映射（官方 `OsuTouchInputMapper`），mania 的触摸指针只归触屏层（不再当鼠标左键进这条管线）。
+    const touchOptions: InputCaptureOptions = !touchLayerOn
+      ? {}
+      : isArcadeMode(mode)
+        ? { touch: 'ignore' } // #160: touches belong to the arcade input layer only (`attachModeSpecificInput`)
+      : mode === 'osu'
+        ? {
+            touch: {
+              isDirectTouch: (canvasX, canvasY, timeMs) => {
+                const model = renderer?.toModelInput(canvasX, canvasY, timeMs, 'move') as OsuInputEvent | null | undefined
+                return model != null && (ruleset as unknown as OsuRuleset | null)?.hasJudgeableCircleAt(timeMs, model.x, model.y) === true
+              },
+            },
+          }
+        : mode === 'mania'
+          ? { touch: 'ignore' }
+          : {}
+    renderer.setTouchLayout?.(touchLayoutFor(mode, touchLayerOn)) // #159：mania 铺满屏宽，taiko 挂底部鼓区
+    if (mode === 'mania') maniaTouchColumns = (ruleset as unknown as ManiaRuleset).stageSplit.effectiveTotalColumns
     input = attachInputCapture(
       el,
       currentClock,
@@ -1765,6 +1877,7 @@
       // 与上面 onPress 收到的合并 'up' 是两条并行信号，见 `InputCapture.ts` 里 `onActionRelease`
       // 头注释与 `handleActionRelease` 本身。同样只在 osu! 时接（其它模式没有滑条头这回事）。
       mode === 'osu' ? handleActionRelease : undefined,
+      touchOptions,
     )
     modeInput = attachModeSpecificInput(mode, el, currentClock, ruleset, renderer)
   }
@@ -1988,7 +2101,7 @@
     if (key) releaseHoldForMenu(key)
     if (key && holdingForHud && releasesHoldForHud(key, getSetting(SETTINGS_SCHEMA.globalShortcutOverrides))) holdingForHud = false
     // 27-3：松开快进键恢复按下前的倍速（`ReplayPlayer.cs:230-238`）。按的是哪个键由改键表决定，这里按同一张表认松开。
-    if (key && isWatching && watchActionFor(key, new Set([key]), getSetting(SETTINGS_SCHEMA.globalShortcutOverrides)) === 'fastForwardReplay') releaseFastForward()
+    if (key && (isWatching || radioAvailability === 'available') && watchActionFor(key, new Set([key]), getSetting(SETTINGS_SCHEMA.globalShortcutOverrides)) === 'fastForwardReplay') releaseFastForward()
   }
 
   /** `skipCutscene` 当前的槽位（改键面板写进 `globalShortcutOverrides`，每次现取，改键即时生效）里有没有命中这次按下的。
@@ -2073,7 +2186,7 @@
     holdForMenu.releaseAll(performance.now()) // 13hm：同上，按钮的按住也中止
 
     // 27-3：失焦时按着的键都算松开（框架失焦时释放全部按键），快进随之恢复。
-    if (isWatching) releaseFastForward()
+    if (isWatching || radioAvailability === 'available') releaseFastForward()
     // #87：漫游的实况局失焦不暂停，交给电台自动（切换在捕获阶段的 `onWindowBlurCapture` 里已经做了）。
     // 有意偏离官方，见 #87：官方失焦即暂停（`Player.cs:567-579` 的 `updatePauseOnFocusLostState`；`PauseOnFocusLost` 可覆写，`MultiplayerPlayer.cs:29` 就关掉了它）。
     if (radioAvailability !== 'available') requestPause('focus')
@@ -2164,7 +2277,11 @@
    *  官方 `Player.cs:510-513`：`SkipOverlay(DrawableRuleset.GameplayStartTime)`，`displayTime` 在它 `LoadComplete` 时取 `gameplayClock.CurrentTime`，
    *  也就是 `Reset(startClock: true)` 之后的起播值（设计报告 §6 推断第 1 条）。每次换新 `epoch`，模板里 `{#key}` 重建实例。 */
   function beginSkipRun(runStartTimeMs: number): void {
-    skipRun = { epoch: ++skipRunEpoch, gameplayStartTimeMs: gameplayStartTimeForRun(), runStartTimeMs }
+    // #198 stable：有开场倒数时，跳过落到倒数之前（wiki「Beatmap/Countdown」：有前奏的谱面，跳过直接跳到倒数；ppy/osu PR 21009 用 `goTime − 6 拍` 代替 `GameplayStartTime`）。
+    // 只改跳过按钮，不改本局的起播值（`startTimeMsForRun`）：起播早于倒数的谱面（首物件很早）倒数开头会被截掉一段，见回报。
+    const countdown = stableCountdown
+    const gameplayStartTimeMs = countdown === null ? gameplayStartTimeForRun() : Math.min(gameplayStartTimeForRun(), countdown.skipBoundaryMs)
+    skipRun = { epoch: ++skipRunEpoch, gameplayStartTimeMs, runStartTimeMs }
   }
 
   /**
@@ -2197,7 +2314,7 @@
    *  逐帧时刻表与 autoplay 生成器共用（官方 `OsuAutoGenerator(beatmap, mods)` 读的就是这一份，`OsuAutoGeneratorBase.cs:58-73`）。 */
   function modRateAt(mode: RateMode): (trackTimeMs: number) => number {
     if (mode.kind === 'adaptive') {
-      const initialRate = adaptiveSpeedInitialRateOf(beatmap.general.mode, effectiveModSettings)
+      const initialRate = adaptiveSpeedInitialRateOf(modRuleset, effectiveModSettings)
       return () => initialRate
     }
     return (trackTimeMs) => sampleRateMode(mode, trackTimeMs)
@@ -2208,7 +2325,7 @@
    *  `ruleset.getGameplayRate()` 读回，不在这里各自另算一遍。 */
   function primeGameplayRate(startTimeMs: number): number {
     if (!ruleset) return 1
-    if (rateMode.kind === 'adaptive') ruleset.enableAdaptiveSpeed?.(adaptiveSpeedInitialRateOf(beatmap.general.mode, effectiveModSettings))
+    if (rateMode.kind === 'adaptive') ruleset.enableAdaptiveSpeed?.(adaptiveSpeedInitialRateOf(modRuleset, effectiveModSettings))
     else ruleset.setGameplayRate(sampleRateMode(rateMode, startTimeMs))
     lastAppliedClockRate = ruleset.getGameplayRate()
     return lastAppliedClockRate
@@ -2321,16 +2438,16 @@
     savedFailure = null // 21b-2：新的一局，上一局保存下来的失败成绩不再属于它
     watchSavedPending = false
     rateMode = determineRateMode(effectiveMods, playedBeatmap, effectiveModSettings)
-    accuracyChallengeSettings = effectiveMods.includes('AC') ? normalizeAccuracyChallengeSettings(accuracyChallengeSettingsOf(beatmap.general.mode, effectiveModSettings)) : null
+    accuracyChallengeSettings = effectiveMods.includes('AC') ? normalizeAccuracyChallengeSettings(accuracyChallengeSettingsOf(modRuleset, effectiveModSettings)) : null
 
     if (isWatching) {
-      const frames = replay ? replay.frames : generateAutoplayFrames(beatmap.general.mode, ruleset, modRateAt(rateMode))
+      const frames = replay ? replay.frames : generateAutoplayFrames(playMode, ruleset, modRateAt(rateMode))
       playbackPatch = attachPlaybackPatch(ruleset)
       replayPlayer = new ReplayPlayer(frames, playbackPatch.originalApplyInput)
       stepFrameTimes = buildWatchStepFrameTimes(frames)
     } else {
       stepFrameTimes = []
-      recorder = createReplayRecorder(beatmap.general.mode, effectiveMods, effectiveModSettings)
+      recorder = createReplayRecorder(playMode, effectiveMods, effectiveModSettings, recorderConverterVersion(playMode))
       const shouldAccept = () => playState === 'playing' && screenHotkeysEnabled()
       if (radioAvailability === 'available') {
         // #87：漫游的实况局由裁决取代录制补丁：两路（真人、自动）真正施加的输入都录进同一份回放。自动的帧开局生成一次（同观看局的 autoplay）。
@@ -2339,7 +2456,10 @@
           frames: generateAutoplayFrames(beatmap.general.mode, ruleset, modRateAt(rateMode)),
           onApplied: recorder.record,
           shouldAccept,
-          onStateChange: (state) => (radioAutoState = state),
+          onStateChange: (state) => {
+            radioAutoState = state
+            if (state !== 'auto') resetRadioPlaybackRate()
+          },
         })
         recordingPatch = radioArbiter
         radioAutoState = radioArbiter.state
@@ -2371,7 +2491,7 @@
       mutedSettings = null
       return
     }
-    mutedSettings = normalizeMutedSettings(mutedSettingsOf(beatmap.general.mode, effectiveModSettings))
+    mutedSettings = normalizeMutedSettings(mutedSettingsOf(modRuleset, effectiveModSettings))
     if (mutedSettings.enableMetronome) metronomeState = createMetronomeState()
     applyMutedVolumesForCombo(0)
   }
@@ -2418,7 +2538,7 @@
    *  打击音解码不会排在音轨解码后面），并在 `clock.play()` 之前 `await`（见两处调用点）。采样集合见 `enumerateRunSamples`。
    *  重开时缓冲早已在缓存里，这里的 `await` 立即完成。 */
   function warmRunHitSamples(): Promise<void> {
-    return samplePlayer.warmRunSamples(enumerateRunSamples(playedBeatmap.hitObjects, beatmap.general.mode)).catch((reason: unknown) => {
+    return samplePlayer.warmRunSamples(enumerateRunSamples(playedBeatmap.hitObjects, sampleRulesetOf(playMode))).catch((reason: unknown) => {
       console.warn(`Hit sample warm-up failed, these samples fall back to decoding on their first playback (beatmap: ${beatmap.metadata.artist} - ${beatmap.metadata.title} [${beatmap.metadata.version}], BeatmapID ${beatmap.metadata.beatmapId})`, reason)
     })
   }
@@ -2459,7 +2579,7 @@
     autopilotState = null
     autopilotFrames = []
     autopilotCursorPos = null
-    if (isWatching || beatmap.general.mode !== 'osu' || !effectiveMods.includes('AP') || !ruleset) return
+    if (isWatching || playMode !== 'osu' || !effectiveMods.includes('AP') || !ruleset) return
     autopilotState = createAutopilotCursorState()
     autopilotFrames = generateAutoplayFrames('osu', ruleset, modRateAt(rateMode)).map((f) => {
       const action = f.action as OsuInputEvent
@@ -2471,8 +2591,9 @@
   function setUpRelaxMod(): void {
     relaxState = null
     relaxCursor = null
-    if (isWatching || beatmap.general.mode !== 'osu' || !effectiveMods.includes('RX') || !ruleset) return
-    relaxState = new OsuRelax()
+    if (isWatching || playMode !== 'osu' || !effectiveMods.includes('RX') || !ruleset) return
+    // #158：Perfect Timing 读这一局的设置（`relaxPerfectTimingOf`）。
+    relaxState = new OsuRelax({ perfectTiming: relaxPerfectTimingOf(modRuleset, effectiveModSettings) })
   }
 
   /** 每帧调用一次（`relaxState` 非 null 时，且在 `ruleset.advance` 之后）：问 ruleset 此刻要不要点击 / 按住，把状态机给出的按键事件喂回 `applyInput`
@@ -2480,7 +2601,7 @@
   function advanceRelaxMod(nowMs: number): void {
     if (!relaxState || !relaxCursor || !ruleset) return
     const osu = ruleset as unknown as OsuRuleset
-    for (const event of relaxState.step(nowMs, relaxCursor, (t, x, y) => osu.relaxProbe(t, x, y))) ruleset.applyInput(event)
+    for (const event of relaxState.step(nowMs, relaxCursor, (t, x, y, perfectTiming) => osu.relaxProbe(t, x, y, perfectTiming))) ruleset.applyInput(event)
   }
 
   /** 每帧调用一次（`autopilotState` 非 null 时）——推进光标、把新位置当作一次 `'move'` 输入喂给
@@ -2505,7 +2626,7 @@
   function setUpInputBlockingMod(): void {
     inputBlockingGate = null
     lastTrackTimeMsForGate = -Infinity
-    if (isWatching || beatmap.general.mode !== 'osu') return
+    if (isWatching || playMode !== 'osu') return
     const hasAL = effectiveMods.includes('AL')
     const hasSG = effectiveMods.includes('SG')
     if (!hasAL && !hasSG) return
@@ -2525,14 +2646,14 @@
    */
   function setUpTaikoSingleTapMod(): void {
     if (!renderer) return
-    if (isWatching || beatmap.general.mode !== 'taiko' || !effectiveMods.includes('SG')) {
-      setTaikoSingleTapGate(beatmap.general.mode, renderer, null)
+    if (isWatching || playMode !== 'taiko' || !effectiveMods.includes('SG')) {
+      setTaikoSingleTapGate(playMode, renderer, null)
       return
     }
     const okWindowMs = odToTaikoHitWindows(playedBeatmap.difficulty.overallDifficulty).ok
     const objectTimes = playedBeatmap.hitObjects.map((h) => h.time)
     const periods = buildTaikoNonGameplayPeriods(objectTimes, playedBeatmap.breaks, okWindowMs)
-    setTaikoSingleTapGate(beatmap.general.mode, renderer, createTaikoSingleTapGate(periods))
+    setTaikoSingleTapGate(playMode, renderer, createTaikoSingleTapGate(periods))
   }
 
   /**
@@ -2699,6 +2820,12 @@
   }
 
   function requestWatchSeek(targetMs: number): void {
+    // #121 / #170：漫游实况局电台自动在手时，观看控制面（方向键、Shift、进度条、回放面板的 ±1 / ±10 秒）的 seek 落到 `radioSeek`。
+    if (radioSeekAllowed()) {
+      radioEverSeeked = true
+      radioSeek(targetMs)
+      return
+    }
     if (!watchSeekAllowed()) return
     requestSeek(targetMs)
   }
@@ -2808,7 +2935,7 @@
     const lastFrameMs = frames.length > 0 ? frames[frames.length - 1]!.timeMs : startMs
     const rateAt = modRateAt(rateMode)
     return buildStepFrameTimes({
-      events: stepEventsFromFrames(beatmap.general.mode, frames),
+      events: stepEventsFromFrames(playMode, frames),
       startMs,
       endMs: Math.max(startMs, lastFrameMs, getLastObjectTime(playedBeatmap)),
       spacingAtMs: (t) => (1000 / 60) * rateAt(t),
@@ -3166,7 +3293,7 @@
         skinSwapCommits.delete(skin)
         if (cancelled) return
         for (const apply of commits ?? []) apply()
-        if (ruleset) applySkinToRuleset(beatmap.general.mode, ruleset)
+        if (ruleset) applySkinToRuleset(playMode, ruleset)
       },
       abort(skin) {
         skinSwapCommits.delete(skin)
@@ -3179,12 +3306,17 @@
         if (!el) throw new Error('gameplay stage element missing')
         // 25 号票：重看模式下 `replay.mode` 必须与这局的谱面一致——不一致意味着调用方接错了线
         // （比如把 osu! 的回放喂给了一份 taiko 谱面），必须显式报错，不能静默用错误的 ruleset 硬播。
-        if (replay && replay.mode !== beatmap.general.mode) {
-          throw new LocalizedError(GameplayStrings.errorReplayModeMismatch, { replayMode: replay.mode, beatmapMode: beatmap.general.mode })
+        // #160: compared with the play mode (an arcade replay carries the arcade id); arcade replays must also match the converter version.
+        const refusal = replay ? replayRefusal(replay, playMode) : null
+        if (refusal?.kind === 'mode') {
+          throw new LocalizedError(GameplayStrings.errorReplayModeMismatch, { replayMode: refusal.replayMode, beatmapMode: playMode })
+        }
+        if (refusal?.kind === 'converter') {
+          throw new LocalizedError(GameplayStrings.errorReplayConverterMismatch, { mode: playMode, recorded: refusal.recorded ?? '-', current: refusal.current })
         }
 
         // 184：与谱面、皮肤无关的渲染器重活（catch 的图集烘焙，worker 里跑）在装配一开始就发起，和下面的 Pixi 创建、音轨解码、谱面转换并行；渲染器 `create()` 照旧 await 同一个 Promise。
-        warmModeRenderer(beatmap.general.mode)
+        warmModeRenderer(playMode)
         // 36c：Pixi 与背景 / 故事板场景提前到所有 `await` 之前创建——背景在加载期（PlayerLoader 展示期间，
         // dim 0、σ 15 的固定档）就要画在这块画布上，不做 DOM 占位。取消路径同步归还：`acquirePixiApp` 返回时
         // 若已卸载（`cleanup` 先跑过，`pixiApp` 还是 null），由这里自己归还；赋值之后到创建 scene 之间没有让出点，
@@ -3325,13 +3457,13 @@
         clock.useDecodedTrack(decodedTrack)
         // 23c：变速不变调（官方 `AdjustableProperty.Tempo`，`RateAdjustModHelper.cs:45-46`）。DT / HT 不勾 Adjust pitch 时把音轨按速率时间伸缩，
         // 与下面的装配并行算，起播之前（`Promise.all`）落定；判定读的时间不受影响（`AudioClock.useTimeStretchedTrack` 的不变量）。
-        const trackTempo = trackTempoOf(beatmap.general.mode, effectiveMods, effectiveModSettings)
+        const trackTempo = trackTempoOf(modRuleset, effectiveMods, effectiveModSettings)
         const runClock = clock
         const trackStretched = trackTempo === 1 ? Promise.resolve() : playTrackCache.stretched(audioManager.context, audioBytes, trackTempo, trackKey).then((stretched) => runClock.useTimeStretchedTrack(stretched, trackTempo))
 
         await yieldToBrowser() // 124：音轨解码回来之后、转换谱面之前让出（taiko 转谱本机约 90 ms）
         if (cancelled) return
-        ruleset = createModeRuleset(beatmap.general.mode)
+        ruleset = createModeRuleset(playMode)
         // 22b 号票：见 `requestRestart()` 同一处注释。
         ruleset.loadBeatmap(playedBeatmap, {
           mods: effectiveMods,
@@ -3352,7 +3484,7 @@
         // 谱面,漏掉不会报错,只会静默退化成固定音色"，28-hitsounds.md 正文）。只在装配时调一次
         // （不在 `requestRestart()` 里重复——同一局重开谱面归档不变，`armRulesetForRun()` 里的
         // `samplePlayer.resetAttempt()` 已经够了）。
-        samplePlayer.setBeatmap({ archive, mode: beatmap.general.mode })
+        samplePlayer.setBeatmap({ archive, mode: sampleRulesetOf(playMode) })
         // 39b 号票：谱面自带素材层——进入游玩时构造并挂上,离开时(见下方清理函数)清空,不清空会让
         // 下一局没有自带素材的谱面继续"继承"上一局的贴图（`ComposedSkin.setBeatmapLayer` 头注释）。
         // 三个开关(谱面皮肤/谱面颜色/谱面打击音)由 `ComposedSkin` 自己在查询时读,这里只需要把
@@ -3360,7 +3492,7 @@
         // `ComposedSkin.ts` 头注释 "beatmapHitsounds 开关因此不参与 getSampleUrl 的决策"）。
         // （谱面素材层本身已在 37c 提前到上面、创建故事板场景之前设置。）
         samplePlayer.setUseBeatmapSamples(getSkinSwitches().beatmapHitsounds)
-        applySkinToRuleset(beatmap.general.mode, ruleset) // 39f：皮肤的转盘音变调开关（谱面层刚就位，所以放在 setBeatmapSkinLayer 之后）
+        applySkinToRuleset(playMode, ruleset) // 39f：皮肤的转盘音变调开关（谱面层刚就位，所以放在 setBeatmapSkinLayer 之后）
         // 05c：kiai 喷泉要在谱面皮肤层挂好之后建（粒子贴图 `star2` 按「谱面层 → 玩家 .osk」的链查）；开关 `starFountains` 每帧现取。
         fountains = new KiaiGameplayFountains({
           root: sceneNow.fountainRoot,
@@ -3395,7 +3527,7 @@
         const width = Math.max(1, el.clientWidth)
         const height = Math.max(1, el.clientHeight)
         // 36c：各模式渲染器收的是 `scene.playfieldRoot`（场景树里夹在故事板之间的玩法根），不再是 `app.stage`。
-        renderer = await createModeRenderer(beatmap.general.mode, sceneNow.playfieldRoot, width, height, { visibility: visibilityConfig, storyboard })
+        renderer = await createModeRenderer(playMode, sceneNow.playfieldRoot, width, height, { visibility: visibilityConfig, storyboard })
         // 48u：渲染器到手，换层的预载可以开始了（见上面 `registerSkinSwapParticipant`）。
         resolveSkinSwapRenderer(renderer)
         stageProvidesCursor = renderer.providesCursor === true
@@ -3705,6 +3837,7 @@
       resizeObserver?.disconnect()
       input?.detach()
       modeInput?.detach()
+      maniaTouchRef?.releaseAll() // #159：卸载前先把触屏层按着的列送松开（触屏层自己随后随组件卸载摘监听）
       recordingPatch?.restore()
       playbackPatch?.restore()
       if (stageEl && stagePointerMoveHandler) {
@@ -3789,7 +3922,7 @@
     <!-- 07b：官方 Argon HUD 整套（血条、分数、准确率、连击、判定误差条、歌曲进度、按键计数器）。进度条是 27-3b 的 `WatchProgress`：观看时可交互（`SongProgress.cs:84-89`），实况只读（第一阶段审查裁定 6）。
          43p（N6）：准确率文字走 `FormatUtils.FormatAccuracy`（向下取整、永不进位），在 `ArgonAccuracyCounter` 里。 -->
     <ArgonHud
-      mode={beatmap.general.mode}
+      mode={hudMode}
       {score}
       meterWindows={hudMeterWindows}
       scrollDirection={hudScrollDirection}
@@ -3809,12 +3942,13 @@
         lastHitMs: menuPlayableBounds.endMs,
         timeMs: trackTimeMs,
         objects: hudGraphObjects,
-        onSeek: isWatching ? onWatchProgressSeek : onRadioProgressSeek,
+        onSeek: onWatchProgressSeek,
       }}
       shown={showHud}
       playfieldLayerShown={!cinemaOn}
       catchingUp={hudCatchingUp}
       seekSerial={meterSeekSerial}
+      paused={playState === 'loading' || playState === 'paused' || playState === 'resumeGate' || playState === 'replayPaused' || playState === 'failed'}
     >
       <!-- 40：排行榜是 Argon 主 HUD 清单的第一项（`ArgonSkin.cs:109-139`），所以挂在主件层的最前面、随它一起显隐；官方重开是整块重建 Player，这里按重开次数重建（本局名次从零算起）。 -->
       {#key retryCount}
@@ -3843,7 +3977,15 @@
     {#if scoreState}
       {@render hudContent(scoreState, true)}
       <!-- 13hm：不在 `hudContent` 里（它要渲染两份）、不随 `showHud` 显隐（官方右下元素组不在 `hideTargets`，`HUDOverlay.cs:178`）。 -->
-      <HoldForMenuButton bind:this={holdForMenuRef} controller={holdForMenu} alwaysShow={alwaysShowHoldForMenu} activationDelayMs={holdForMenuDelayMs} bottomLiftUnits={hudBottomRightLift} />
+      <!-- #159：挂了 mania 触屏层或 taiko 触屏鼓区时按钮挪到右上（右上元素组之下），不压在下半屏的触摸格、鼓区上。 -->
+      <HoldForMenuButton
+        bind:this={holdForMenuRef}
+        controller={holdForMenu}
+        alwaysShow={alwaysShowHoldForMenu}
+        activationDelayMs={holdForMenuDelayMs}
+        bottomLiftUnits={hudBottomRightLift}
+        topAnchorUnits={maniaTouchOn || taikoTouchOn ? (hudTopRightBottom ?? 0) : null}
+      />
     {/if}
   </div>
 
@@ -3854,11 +3996,21 @@
     </div>
   {/if}
 
-  <div class="stage" data-testid="playfield-stage" bind:this={stageEl}></div>
+  <div class="stage" data-testid="playfield-stage" bind:this={stageEl} style:touch-action={touchLayerOn ? 'none' : undefined}></div>
+
+  <!-- #159：mania 触屏层（官方 `ManiaTouchInputArea`）：画布之上、HUD 之下。 -->
+  {#if maniaTouchOn && maniaTouchColumns > 0}
+    <ManiaTouchOverlay
+      bind:this={maniaTouchRef}
+      columns={maniaTouchColumns}
+      toTrackTimeMs={(ts) => (clock ? correctedTrackTimeMs(ts, clock) : 0)}
+      apply={(e) => ruleset?.applyInput(e)}
+    />
+  {/if}
 
   <!-- 07b / D318：血量低时的红边（官方 `FailingLayer`）。`HUDOverlay` 的直接子件、不在 HUD 可见性容器里，所以与 HUD 可见性设置无关；层次在玩法（`.stage`）之上、HUD（`.hud`）之下。 -->
   {#if scoreState}
-    <FailingLayer health={scoreState.health} mode={beatmap.general.mode} />
+    <FailingLayer health={scoreState.health} mode={hudMode} />
   {/if}
 
   <!-- 21e：实况失败的红闪（官方 `redFlashLayer`，`FailAnimationContainer.cs:93-100`、`:135-136`，开着 `FadePlayfieldWhenHealthLow` 才出现）：内容层的兄弟，盖在内容层（含 HUD）上面，
@@ -3870,7 +4022,31 @@
   <!-- 100：休息段覆盖层（官方 `BreakOverlay`，`Player.cs:502-507`）：不在 HUD 里（HUD 隐藏时照样显示），谱面时间驱动；层次在 `.hud`(5) 与跳过按钮(8) 之间。失败演出里随内容层退场（官方挂在 `failAnimationContainer` 里）。
        CN 局里不显示（`ModCinema.cs:48` 的 `BreakOverlay.Hide()`，无时长）。 -->
   {#if scoreState}
-    <BreakOverlay breaks={playedBeatmap.breaks} timeMs={trackTimeMs} accuracy={scoreState.accuracy} rank={scoreState.rank} shown={playState !== 'failing' && playState !== 'failed' && !cinemaOn} />
+    <BreakOverlay
+      breaks={playedBeatmap.breaks}
+      timeMs={trackTimeMs}
+      accuracy={scoreState.accuracy}
+      rank={scoreState.rank}
+      shown={playState !== 'failing' && playState !== 'failed' && !cinemaOn}
+      centreAlpha={stableBreakCentreAlpha(scoreState.health)}
+    />
+    <!-- #198 stable：休息段一半时的 section-pass / fail（wiki：mania 没有）。显示条件跟休息段覆盖层一样。 -->
+    {#if stableKit && playMode !== 'mania'}
+      <StableSectionResult
+        breaks={playedBeatmap.breaks}
+        timeMs={trackTimeMs}
+        health={scoreState.health}
+        images={stableKit.section}
+        samples={stableKit.sectionSamples}
+        playCue={playStableCue}
+        shown={playState !== 'failing' && playState !== 'failed' && !cinemaOn}
+      />
+    {/if}
+  {/if}
+
+  <!-- #198 stable：开场倒数（ready、3、2、1、go），见 `stablePlay/StableCountdown.svelte`。 -->
+  {#if stableKit && stableCountdown}
+    <StableCountdown timings={stableCountdown} timeMs={trackTimeMs} images={stableKit.countdown} samples={stableKit.countdownSamples} playCue={playStableCue} />
   {/if}
 
   <!-- 16c S4b：前奏跳过按钮（官方 `SkipOverlay`）。层次：`.hud`(5) 之上、暂停菜单 / 恢复确认门(20) 之下；`SkipOverlay` 不是 `.stage` 的子节点，
@@ -3884,6 +4060,7 @@
         displayTimeMs={skipRun.runStartTimeMs}
         pointerBlocked={playState === 'paused' || playState === 'resumeGate'}
         onSkip={performIntroSkip}
+        stableSkip={stableKit?.skip ?? null}
       />
     {/key}
   {/if}
@@ -3897,6 +4074,7 @@
         displayTimeMs={outroRun.displayTimeMs}
         pointerBlocked={playState === 'paused' || playState === 'resumeGate'}
         onSkip={() => (skipOutroRequested = true)}
+        stableSkip={stableKit?.skip ?? null}
       />
     {/key}
   {/if}
@@ -3912,7 +4090,7 @@
       <WatchControls
         active={watchOverlayShown}
         cogTop={hudTopRightBottom === null ? '0px' : `calc(var(--hud-u) * ${hudTopRightBottom})`}
-        analysis={beatmap.general.mode === 'osu'}
+        analysis={playMode === 'osu'}
         paused={playState === 'replayPaused'}
         {userRate}
         groupExpanded={playbackControlsExpanded}
@@ -3926,7 +4104,39 @@
     </div>
   {/if}
 
+  <!-- #170：漫游实况局电台自动在手时，同一块回放面板（只有 seek 与倍速）：Shift 快进、倍速滑块、±1 / ±10 秒都走观看局的实现（`performWatchAction`、`setUserPlaybackRate`、
+       `requestWatchSeek` 落到 `radioSeek`）。真人接手时倍速回到 1（`resetRadioPlaybackRate`），面板随之撤下。官方没有电台，见 #87。 -->
+  {#if radioAvailability === 'available' && radioAutoState === 'auto' && playState === 'playing'}
+    <div class="watch-overlay" data-testid="radio-watch-overlay" data-visible={watchOverlayShown} class:watch-overlay-hidden={!watchOverlayShown}>
+      <WatchControls
+        radio
+        active={watchOverlayShown}
+        cogTop={hudTopRightBottom === null ? '0px' : `calc(var(--hud-u) * ${hudTopRightBottom})`}
+        analysis={false}
+        paused={false}
+        {userRate}
+        groupExpanded={playbackControlsExpanded}
+        onToggleGroupExpanded={() => setSetting(SETTINGS_SCHEMA.replayPlaybackControlsExpanded, !playbackControlsExpanded)}
+        onUserRateInput={setUserPlaybackRate}
+        onSeekBy={onWatchSeekButton}
+        onStep={() => {}}
+        onTogglePause={() => {}}
+        onRepeatTick={(pitch) => samplePlayer.playRepeatTick(pitch)}
+      />
+    </div>
+  {/if}
+
   <RadioAutoHint shown={radioAutoState === 'auto' && playState === 'playing'} />
+
+  <!-- #192：触屏的显式暂停钮（手机没有 Esc）。实况局 = Esc 的暂停；观看局 = 回放暂停，停住后给「继续」「退出」。点它不算游玩输入（不在 `.stage` 里，见组件头注释）。 -->
+  {#if touchPausePhase !== null}
+    <GameplayTouchPause
+      phase={touchPausePhase}
+      onPause={() => (isWatching ? performWatchAction('togglePauseReplay') : requestPause('key'))}
+      onResumeWatch={() => performWatchAction('togglePauseReplay')}
+      onQuitWatch={() => requestPause('key')}
+    />
+  {/if}
   <RewindHint shown={radioAvailability === 'available' && (playState === 'failing' || playState === 'failed')} />
 
   {#if playState === 'paused'}
@@ -3941,6 +4151,7 @@
       {onRoamSave}
       radioAuto={pauseRadioAuto}
       onRadioAuto={onPauseRadioAuto}
+      stableSkin={stableKit ?? undefined}
     />
   {:else if playState === 'failed'}
     <FailMenu
@@ -3953,12 +4164,13 @@
       onActivate={activateMenuButtonById}
       onSave={onSaveButtonClick}
       onSaveFocus={() => (menuSelection = null)}
+      stableSkin={stableKit ?? undefined}
     />
   {:else if playState === 'resumeGate'}
     <ResumeGate
       bind:this={resumeGateRef}
-      kind={beatmap.general.mode === 'osu' ? 'click' : 'countdown'}
-      mode={beatmap.general.mode}
+      kind={playMode === 'osu' ? 'click' : 'countdown'}
+      mode={hudMode}
       x={resumeCursorPos.x}
       y={resumeCursorPos.y}
       pointer={resumeGatePointer}

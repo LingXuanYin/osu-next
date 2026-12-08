@@ -21,8 +21,8 @@ export default {
   'storage.skin.load_failed': '스킨을 불러오지 못했습니다({name}): {reason}',
   'storage.skin.imported_one': '스킨 "{name}"을(를) 가져왔습니다',
   'storage.skin.imported_many': '스킨 {count}개를 가져왔습니다',
-  'storage.skin.click_to_use': ', 클릭하여 사용',
   'storage.skin.click_to_use_named': ', 클릭하여 "{name}" 사용',
+  'storage.skin.now_using': ', 현재 스킨으로 전환했습니다',
 
   'storage.reimport.duplicate': '{filename}: 라이브러리에 있는 비트맵 세트와 내용이 완전히 같아 건너뛰었습니다. 점수에는 영향이 없습니다.',
 
