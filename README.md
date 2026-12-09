@@ -189,7 +189,7 @@ Additional technical references:
 Contributions, bug reports, and parity discrepancy reports are welcome! Please read:
 
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — Setup, parity workflow, hard asset/license boundaries, and the [branch model](CONTRIBUTING.md#branches)
-- [`ROADMAP.md`](ROADMAP.md) — Community roadmap (multi-platform launch, mobile adaptation & gameplay, generative music/beatmap/stage gameplay, upstream parity, and our 100%-to-ppy revenue transparency pledge)
+- [`ROADMAP.md`](ROADMAP.md) — Community roadmap (multi-platform launch, mobile adaptation & gameplay, generative music/beatmap/stage gameplay, and upstream parity)
 - [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) — Community standards
 - [`SECURITY.md`](SECURITY.md) — Security model and vulnerability reporting
 
@@ -205,7 +205,7 @@ This project's source code is governed by the **[osu!next Source License](LICENS
   - Upstream osu! repository: <https://github.com/ppy/osu>
   - Upstream osu! website: <https://osu.ppy.sh/>
   - When including or deploying the Roam beatmap recommendation feature (`src/roam/`), also preserve verbatim: <https://github.com/lEttEr93/OsuRoam> (MIT).
-- **Non-commercial; store publishing only for ppy:** Commercial exploitation (ads, paywalls, paid hosting/SaaS, sponsored traffic diversion) is prohibited without prior written permission from LingXuanYin. Publishing onto third-party app stores or mini-game platforms is allowed only if all revenue from it is publicly disclosed and, after taxes, platform fees and payment fees, 100% of the remainder goes to supporting ppy.
+- **Non-commercial & no third-party store publishing:** Commercial exploitation (ads, paywalls, paid hosting/SaaS, sponsored traffic diversion) and publishing/packaging onto third-party app stores or mini-game platforms are prohibited without prior written permission from LingXuanYin.
 - Portions of the game logic and algorithms are ported from [ppy/osu](https://github.com/ppy/osu) (MIT), [ppy/osu-framework](https://github.com/ppy/osu-framework) (MIT), [dotnet/runtime](https://github.com/dotnet/runtime) (MIT), and [lEttEr93/OsuRoam](https://github.com/lEttEr93/OsuRoam) (MIT).
 - Full upstream notices, bundled runtime dependency licenses, bundled font licenses (SIL OFL 1.1), and icon attributions (CC BY 4.0) are documented in [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
 - **Asset boundary:** Official `osu-resources` assets are **not** MIT-licensed and are **never** included. Default skin textures are procedurally generated pure-ASCII SVG data URIs and default hit sounds are synthesized PCM WAV.
