@@ -18,8 +18,13 @@
 // 有意偏离官方，见 #87：本会话玩过、跳过的集合永不再给（上游把给过的作为最后一档再给，`MainWindow.xaml.cs:1843-1880`）；池耗尽时显示空状态。
 // #120（有意偏离官方，见 #87）：玩过、辅助、跳过之后异步重读画像（含漫游历史：口味、跨会话去重、跳过的负反馈，`profile.ts`），按新口味重排列表的尾部
 // （`rerankTail`）：在播的卡、预下载的目标、在下的与已在漫游缓存里的卡原位不动，玩家听着的、下好的都不闪。上游只加不换（`MainWindow.xaml.cs:1973-2012`）。
+// #216：画像有「主人」（`profileOwner`：没登录或仅本地来源是 offline，登录后是那位 osu! 用户），台上的卡按哪一位的画像挑的记在会话与快照里。
+// 主人换了（登录、启动时恢复登录、退出、来源在仅本地与在线 / 混合之间切换；带着游客时期的快照进来）或登录浮层点了刷新，调用方（漫游台）先更新自动星级，
+// 再 `reprofile()`：重读画像、池重新翻，台上不合新条件、新画像的旧卡撤下（在播的 `list[0]`、已经开局的、开局时预下载的不动），按新画像重排、补满。
+// 有意偏离「只加不换」：登录前的卡是按没有官方成绩的画像挑的，留着它们，登录之后台上还是登录前的推荐。
 
 import { appendOnly, rankCandidates, rerankTail, seededRandom, type RankContext } from './rank.ts'
+import { eligible } from './filter.ts'
 import type { ListingCard } from '../mirror/types.ts'
 import type { KvStore } from '../storage/kvStore.ts'
 import type { RoamHistory, RoamHistoryEntry, RoamHistoryInput } from './history.ts'
@@ -55,7 +60,12 @@ export interface RoamSessionSnapshot {
   readonly consumedSetIds: readonly number[]
   readonly triedSetIds: readonly number[]
   readonly downloadedSetIds: readonly number[]
+  /** #216：台上的卡是按哪一位的画像挑的（`profileOwner`）。修复前的快照没有这一项，按 offline 算。 */
+  readonly profileOwner?: string
 }
+
+/** #216：没登录、或来源是仅本地（读不到官方 Best）时画像的主人。 */
+export const OFFLINE_PROFILE_OWNER = 'offline'
 
 /** 第 1 版快照（游标改写之前）：`played` 与 `skipped` 合进 `consumed`，`current` 丢掉（刷新后没有在跑的局）。 */
 interface LegacySnapshot {
@@ -92,6 +102,12 @@ export interface RoamSession {
   retainMode(): void
   /** 把快照里的列表摆回来；不发任何请求。 */
   restore(): Promise<void>
+  /** #216：台上的卡是按另一位主人的画像挑的（登录、退出、来源换档之后，或摆回了游客时期的快照）。 */
+  profileOutdated(): boolean
+  /** #216：重读画像（调用方先把自动星级写进过滤条件）、池重新翻；台上不合新条件、新画像的卡撤下（在播的 `list[0]`、开局的、预下载的不动），
+   *  按新画像重排，再用池里已有的补。不向池要水，调用方随后 `fill()`。
+   *  #217 `keepOnAir: false`：`list[0]` 此刻并没有在响（刷新页面后摆回的旧快照，或那首已经停了、换了），它不合新画像也撤；缺省 `true`。 */
+  reprofile(options?: { readonly keepOnAir?: boolean }): Promise<void>
   /** ▶：不可用（库里、缓存里都没有）就先下载（来源 roam），好了再 present `{ beatmapId, start: true }`。 */
   play(beatmapId: number): Promise<PlayResult>
   skip(beatmapId: number): Promise<void>
@@ -136,6 +152,8 @@ export interface RoamSessionDeps {
   mayPrefetch?(onlineSetId: number): boolean
   /** #199：这张卡此刻的谱面来源档收不收（仅本地只收库里有的，`localSource.ts` 的 `cardFitsSource`）。缺省都收。 */
   sourceAllows?(card: RoamCard): boolean
+  /** #216：此刻画像的主人（每次现读）。缺省 `OFFLINE_PROFILE_OWNER`。 */
+  profileOwner?(): string
   snapshots: KvStore<RoamSessionSnapshot>
   history: RoamHistory
   now(): number
@@ -209,6 +227,9 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
   const listeners = new Set<() => void>()
   /** #87：作废之后（设置里删全部）不再写快照、历史，也不再开局：在途的操作落地时不把刚清掉的库写回去。 */
   let disposed = false
+  const ownerNow = (): string => deps.profileOwner?.() ?? OFFLINE_PROFILE_OWNER
+  /** #216：台上的卡是按哪一位主人的画像挑的。空列表按此刻的主人算。 */
+  let listOwner = ownerNow()
 
   const notify = (): void => {
     for (const l of [...listeners]) l()
@@ -219,7 +240,7 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
 
   const persist = (): void => {
     if (disposed) return
-    const snapshot: RoamSessionSnapshot = { version: 2, list, consumedSetIds: [...consumed], triedSetIds: [...tried], downloadedSetIds: [...downloaded] }
+    const snapshot: RoamSessionSnapshot = { version: 2, list, consumedSetIds: [...consumed], triedSetIds: [...tried], downloadedSetIds: [...downloaded], profileOwner: listOwner }
     // 写失败已由存储边界上报（出卡片）；快照只是方便，丢了不影响会话，这里只接住拒绝。
     void deps.snapshots.set(SNAPSHOT_KEY, snapshot).catch(() => {})
   }
@@ -425,8 +446,11 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
 
     async fill(signal) {
       if (profileStale) {
+        const owner = ownerNow()
         profile = await deps.loadProfile()
         profileStale = false
+        // #216：列表还空着，接下来补的卡就是按这一位的画像挑的。
+        if (list.length === 0) listOwner = owner
       }
       refill(false)
       const status = await deps.pool.ensureWater(signal)
@@ -458,10 +482,41 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
       const snapshot = normalizeSnapshot(await deps.snapshots.get(SNAPSHOT_KEY))
       if (snapshot === null || list.length > 0 || consumed.size > 0 || playing !== null) return
       list = [...snapshot.list]
+      listOwner = snapshot.profileOwner ?? OFFLINE_PROFILE_OWNER
       for (const id of snapshot.consumedSetIds) consumed.add(id)
       for (const id of snapshot.triedSetIds) tried.add(id)
       for (const id of snapshot.downloadedSetIds) downloaded.add(id)
       notify()
+    },
+
+    profileOutdated: () => listOwner !== ownerNow(),
+
+    async reprofile(options = {}) {
+      const keepOnAir = options.keepOnAir !== false
+      const owner = ownerNow()
+      const my = ++tasteToken
+      let next: RoamProfile
+      try {
+        next = await deps.loadProfile()
+      } catch (error) {
+        // 同 `retaste`：画像读不出来就沿用旧的、台上的卡不动（存储失败已由存储边界上报）；主人不记成新的，下次进漫游台再试。
+        console.error('[roam] reloading the taste profile after the account changed failed', error)
+        return
+      }
+      if (my !== tasteToken || disposed) return
+      profile = next
+      profileStale = false
+      listOwner = owner
+      deps.pool.rearm?.()
+      const f = deps.filters()
+      const spentNow = (c: RoamCard): boolean => profile.avoidSetIds.has(c.set.setId) || (c.diff.md5 !== '' && profile.playedMd5.has(c.diff.md5))
+      const fits = (c: RoamCard): boolean =>
+        eligible(c.set, c.diff, f, { relaxIncludeTags: c.relaxed }) && deps.sourceAllows?.(c) !== false && (c.tier === 'spent' || !spentNow(c))
+      const held = (c: RoamCard, i: number): boolean => (keepOnAir && i === 0) || (playing !== null && sameCard(playing, c)) || (target !== null && sameCard(target, c))
+      list = list.filter((c, i) => held(c, i) || fits(c))
+      rerank()
+      refill(false)
+      changed()
     },
 
     async play(beatmapId) {

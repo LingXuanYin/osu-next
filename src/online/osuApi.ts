@@ -4,6 +4,9 @@
 //     自动拉只发生在消费方要用时（漫游建画像）；登录浮层的「刷新」无视 24 小时，重拉当前用户缓存过的模式。拉失败本会话内不再自动拉这个模式
 //     （有旧缓存就先用旧的），不自动重试。退出登录（会话被清）时 `clear()` 全部清掉（接线在 `appOsuApi.ts`）。
 //     Recent 只在白名单里放开，这里不拉：理由见 `src/roam/officialSamples.ts` 头注释。
+//     #216：条目只解析画像要的字段（`parseBestList`，Best 的条目不带嵌套的 `user`）；非空响应一条都读不出来算失败，不写缓存。
+//     缓存带版本号（`BEST_CACHE_VERSION`）：修复前按旧解析写进去的空结果读出来版本不对，当没有缓存、立即重拉，受影响的玩家刷新一次就恢复。
+//     「刷新」做完通知订阅方（`subscribeRefreshed`）：漫游据此重读画像。
 //   · 谱面榜（`beatmaps/{id}/scores?type=global&mode=…[&mods[]=…]`）：只在内存里缓存 3 分钟（`BOARD_TTL_MS`），键 = 谱面 id + 模式 + mods（排序后）；
 //     同一个键正在请求时复用那一次。失败不缓存、不自动重试（再选中一次才会再请求）。
 //   · #133 谱面搜索（`beatmapsets/search`，谱面列表与漫游的官方搜索源）：不缓存，每次都请求，占速率名额。
@@ -14,13 +17,15 @@
 import type { KvStore } from '../storage/kvStore.ts'
 import { AccountApiError, SignedOutError } from './osuAccount.ts'
 import type { ApiRuleset } from './osuRelayProtocol.ts'
-import { parseScoreList, parseScoresCollection, type OnlineScore, type ScoresCollection } from './osuScores.ts'
+import { parseBestList, parseScoresCollection, type OnlineBestScore, type ScoresCollection } from './osuScores.ts'
 
 export const BEST_TTL_MS = 24 * 60 * 60_000
 export const BOARD_TTL_MS = 3 * 60_000
 export const RATE_LIMIT_PER_MINUTE = 60
 /** Best 一次拉的条数（`limit` 的上限，官方 `GetUserScoresRequest` 走分页，网站个人页一页也是这个量级）。 */
 export const BEST_LIMIT = 100
+/** #216：Best 缓存的版本。修复前写进去的（没有版本号、可能是被错误解析成的空结果）一律不认。 */
+export const BEST_CACHE_VERSION = 2
 
 export type OnlineFailure = 'signedOut' | 'notFound' | 'throttled' | 'unavailable'
 export type OnlineResult<T> = { ok: true; value: T } | { ok: false; reason: OnlineFailure }
@@ -35,11 +40,12 @@ export interface BoardQuery {
 }
 
 export interface BestScores {
-  scores: OnlineScore[]
+  scores: OnlineBestScore[]
   fetchedAt: number
 }
 
 interface StoredBest extends BestScores {
+  version: typeof BEST_CACHE_VERSION
   userId: number
   mode: ApiRuleset
 }
@@ -80,7 +86,7 @@ const bestKey = (userId: number, mode: ApiRuleset): string => `${BEST_PREFIX}${u
 function isStoredBest(v: unknown, userId: number, mode: ApiRuleset): v is StoredBest {
   if (typeof v !== 'object' || v === null) return false
   const r = v as Partial<StoredBest>
-  return r.userId === userId && r.mode === mode && typeof r.fetchedAt === 'number' && Array.isArray(r.scores)
+  return r.version === BEST_CACHE_VERSION && r.userId === userId && r.mode === mode && typeof r.fetchedAt === 'number' && Array.isArray(r.scores)
 }
 
 function failureOf(err: unknown): OnlineFailure {
@@ -112,6 +118,7 @@ export class OsuApi {
   #bestFailed = new Set<string>()
   /** 每次 `clear()` 加一：在途结果回来时比一下，过期的不写缓存。 */
   #generation = 0
+  #refreshed = new Set<() => void>()
 
   constructor(deps: OsuApiDeps) {
     this.#deps = deps
@@ -151,7 +158,7 @@ export class OsuApi {
     }
     const params = new URLSearchParams({ mode, limit: String(BEST_LIMIT) })
     const res = await this.#get(`users/${userId}/scores/best?${params.toString()}`)
-    const scores = res.ok ? parseScoreList(res.value) : null
+    const scores = res.ok ? parseBestList(res.value) : null
     if (scores === null) {
       const reason: OnlineFailure = res.ok ? 'unavailable' : res.reason
       if (reason !== 'signedOut') this.#bestFailed.add(key)
@@ -161,7 +168,7 @@ export class OsuApi {
     this.#bestFailed.delete(key)
     const fetchedAt = this.#deps.now()
     if (gen === this.#generation && this.#deps.userId() === userId) {
-      await this.#deps.store.set(key, { userId, mode, fetchedAt, scores } satisfies StoredBest)
+      await this.#deps.store.set(key, { version: BEST_CACHE_VERSION, userId, mode, fetchedAt, scores } satisfies StoredBest)
     }
     return { ok: true, value: { scores, fetchedAt } }
   }
@@ -173,7 +180,16 @@ export class OsuApi {
     const prefix = `${BEST_PREFIX}${userId}:`
     const modes = (await this.#deps.store.keys()).filter((k) => k.startsWith(prefix)).map((k) => k.slice(prefix.length) as ApiRuleset)
     this.#board.clear()
+    // #217：本会话里自动拉失败过的模式也解禁：存储里没有它时这里不会替它重拉，刷新之后消费方（漫游重读画像）的自动拉要能发出去。
+    this.#bestFailed.clear()
     await Promise.all(modes.map((mode) => this.bestScores(mode, { force: true })))
+    for (const listener of [...this.#refreshed]) listener()
+  }
+
+  /** #216：「刷新」做完时通知（漫游据此重读画像、更新建议星级）。返回退订。 */
+  subscribeRefreshed(listener: () => void): () => void {
+    this.#refreshed.add(listener)
+    return () => void this.#refreshed.delete(listener)
   }
 
   /** 退出登录：Best / Recent 存储与内存缓存全部清掉；在途的结果作废。 */

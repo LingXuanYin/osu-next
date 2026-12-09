@@ -18,9 +18,10 @@ import { createCandidatePool, DEFAULT_PAGE_BUDGET, waterLevelFor, type Candidate
 import { buildProfile } from './profile.ts'
 import { officialSamplesOf, type OfficialSample } from './officialSamples.ts'
 import { osuApi } from '../online/appOsuApi.ts'
+import { osuAccount } from '../online/appAccount.ts'
 import { apiRulesetOf } from '../online/osuScores.ts'
 import { createRoamSearcher } from './query.ts'
-import { createRoamSession, type RoamDownloads, type RoamSession, type RoamSessionSnapshot } from './session.ts'
+import { createRoamSession, OFFLINE_PROFILE_OWNER, type RoamDownloads, type RoamSession, type RoamSessionSnapshot } from './session.ts'
 import { roamCache, setRoamCacheLivePins } from './appRoamCache.ts'
 import { clearRoamData, type SaveResult } from './roamCache.ts'
 import { sanitizeRoamFilters, type RoamSource } from './types.ts'
@@ -142,6 +143,7 @@ export function createAppRoam(options: AppRoamOptions): AppRoam {
     localSetIds: () => spentSetIdsFor(currentRoamFilters().source, currentLocalSetIds()),
     // #199：谱面来源是频道：换了档，这一档不收的卡撤下（`retainMode`）。
     sourceAllows: (card) => cardFitsSource(card, currentRoamFilters().source, libraryHas),
+    profileOwner: roamProfileOwner,
     findSet: setIdForOnline,
     present: (setId, o) => {
       // 开局：缓存里的那一集算「刚用过」（LRU）。
@@ -293,6 +295,13 @@ export async function deleteAllRoamData(kind: 'beatmaps' | 'scores'): Promise<vo
   for (const l of [...resetListeners]) l()
   // #87：删全部谱面连带清漫游缓存与墓碑；删全部成绩连带清墓碑（`clearRoamData`）。
   await clearRoamData(kind, { history: roamHistoryStore(), snapshots: roamSnapshotStore(), cache: roamCache })
+}
+
+/** #216：漫游画像的主人：已登录、且来源不是仅本地（`officialSamplesFor` 同一个判据：会去读官方 Best）时是那位 osu! 用户，否则 offline。 */
+function roamProfileOwner(): string {
+  const account = osuAccount.snapshot
+  const userId = account.phase === 'signedIn' ? (account.user?.id ?? null) : null
+  return userId === null || currentRoamFilters().source === 'local' ? OFFLINE_PROFILE_OWNER : `osu:${userId}`
 }
 
 /**

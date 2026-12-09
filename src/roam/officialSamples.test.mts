@@ -4,7 +4,8 @@ import assert from 'node:assert/strict'
 import { ScoreRank } from '../scoring/rank.ts'
 import type { OnlineScore, OnlineScoreBeatmap } from '../online/osuScores.ts'
 import { officialSamplesOf, type OfficialSample } from './officialSamples.ts'
-import { buildProfile, MIN_PROFILE_SAMPLES, type ProfileMeta, type ProfileScore } from './profile.ts'
+import { buildProfile, officialBudget, OFFICIAL_FULL_BUDGET, type ProfileMeta, type ProfileScore } from './profile.ts'
+import { BEST_LIMIT } from '../online/osuApi.ts'
 
 const near = (a: number, b: number): void => assert.ok(Math.abs(a - b) < 1e-9, `${a} !~ ${b}`)
 
@@ -73,16 +74,23 @@ const lib = (diffs: D[]): ProfileMeta[] => diffs.map((x) => ({ sets: [x] }))
 const pass = (md5: string): ProfileScore => ({ beatmapMd5: md5, rank: ScoreRank.A })
 const off = (i: number, stars: number, over: Partial<OfficialSample> = {}): OfficialSample => ({ md5: `o${i}`, beatmapId: 1000 + i, stars, lengthMs: 60_000, creator: 'OffMapper', ...over })
 
-test('没有本地成绩：官方 Best 最多算 5 个样本（按星级均匀抽），够出建议星级', () => {
-  // 10 条官方：星级 6.0, 6.1 … 6.9。抽 5 个：下标 round(i*9/4) = 0, 2, 5, 7, 9 → 6.0, 6.2, 6.5, 6.7, 6.9。62 分位：(5-1)*0.62 = 2.48 → 6.5 + 0.48*0.2 = 6.596。
-  const official = Array.from({ length: 10 }, (_, i) => off(i, 6 + i / 10))
+test('#216 officialBudget：本地 0 / 10 / 50 / 200 条成绩样本时官方各取 100 / 80 / 25 / 100 个；满额等于 Best 一次拉的条数', () => {
+  assert.equal(OFFICIAL_FULL_BUDGET, BEST_LIMIT)
+  assert.deepEqual([0, 10, 20, 39, 40, 50, 200].map(officialBudget), [100, 80, 60, 22, 20, 25, 100])
+})
+
+test('#216 没有本地成绩：官方 Best 全部进画像（100 条不再截成 5 条），建议星级、谱师、偏好时长都按完整的 Best 算', () => {
+  // 100 条官方：星级 4.00, 4.03 … 6.97（i*0.03），谱师 20 位轮流，长度 60..159 秒。全要：62 分位下标 99*0.62 = 61.38 → 4 + 0.03*61.38 = 5.8414。
+  const official = Array.from({ length: 100 }, (_, i) => off(i, 4 + i * 0.03, { creator: `Mapper${i % 20}`, lengthMs: (60 + i) * 1000 }))
   const p = buildProfile([], [], 'osu', null, [], official)
-  assert.equal(p.sampleSize, MIN_PROFILE_SAMPLES)
-  assert.equal(p.officialSampleCount, 5)
-  near(p.suggestedStars![0], 6.596 - 0.45)
-  near(p.suggestedStars![1], 6.596 + 0.45)
-  assert.equal(p.mapperFrequency.get('offmapper'), 5)
-  assert.equal(p.preferredLengthSec, 60)
+  assert.equal(p.officialSampleCount, 100)
+  assert.equal(p.sampleSize, 100)
+  near(p.suggestedStars![0], 5.8414 - 0.45)
+  near(p.suggestedStars![1], 5.8414 + 0.45)
+  assert.equal(p.mapperFrequency.size, 20)
+  assert.equal(p.mapperFrequency.get('mapper0'), 5)
+  // 中位数：长度 60..159 秒，中间两个 109、110 → 109.5。
+  assert.equal(p.preferredLengthSec, 109.5)
   assert.equal(p.tasteWeight, 1)
 })
 
@@ -94,17 +102,24 @@ test('不传官方样本时画像与以前完全一样', () => {
   assert.equal(a.officialSampleCount, 0)
 })
 
-test('本地样本多时官方最多占本地的一半（总数的 1/3）：本地 20 张 3★ + 官方 100 张 7★，62 分位仍落在本地', () => {
-  const diffs = Array.from({ length: 20 }, (_, i) => d(`m${i}`, { starRating: 3 }))
+test('#216 本地样本多（50 张）时仍以本地为主：官方 100 张 7★ 只抽 25 张（总数的 1/3），62 分位落在本地', () => {
+  const diffs = Array.from({ length: 50 }, (_, i) => d(`m${i}`, { starRating: 3 }))
   const official = Array.from({ length: 100 }, (_, i) => off(i, 7))
   const p = buildProfile(diffs.map((x) => pass(x.beatmapMd5)), lib(diffs), 'osu', null, [], official)
-  assert.equal(p.officialSampleCount, 10)
-  assert.equal(p.sampleSize, 30)
-  // 30 个样本：20 个 3★、10 个 7★；(30-1)*0.62 = 17.98 → 下标 17、18 都是 3★。
+  assert.equal(p.officialSampleCount, 25)
+  assert.equal(p.sampleSize, 75)
+  // 75 个样本：50 个 3★、25 个 7★；(75-1)*0.62 = 45.88 → 下标 45、46 都是 3★。
   near(p.suggestedStars![0], 3 - 0.45)
-  // 谱师：本地 20 次 'm'，官方 10 次。
-  assert.equal(p.mapperFrequency.get('m'), 20)
-  assert.equal(p.mapperFrequency.get('offmapper'), 10)
+  assert.equal(p.mapperFrequency.get('m'), 50)
+  assert.equal(p.mapperFrequency.get('offmapper'), 25)
+})
+
+test('#216 本地样本少（10 张）时官方占大头：官方 100 张 7★ 抽 80 张，62 分位落在官方', () => {
+  const diffs = Array.from({ length: 10 }, (_, i) => d(`m${i}`, { starRating: 3 }))
+  const official = Array.from({ length: 100 }, (_, i) => off(i, 7))
+  const p = buildProfile(diffs.map((x) => pass(x.beatmapMd5)), lib(diffs), 'osu', null, [], official)
+  assert.equal(p.officialSampleCount, 80)
+  near(p.suggestedStars![0], 7 - 0.45)
 })
 
 test('本地与官方是同一张谱面（md5 相同）只算一份，用本地的；官方的 md5 全部进「玩过」', () => {

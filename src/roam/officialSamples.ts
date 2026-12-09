@@ -10,12 +10,12 @@
 // Recent 不拉（`users/{me}/scores/recent` 只在中转白名单里放开）：官方 Recent 只有最近 24 小时的成绩，Best 每 24 小时才拉一次，两次之间 Recent 多半是空的或与 Best 重叠；
 // 「最近在打什么」这件事，本站自己的漫游历史（亲手打完的局）与本地成绩已经覆盖。多拉一路请求换不来画像上看得出的差别。
 //
-// 权重写在 `profile.ts` 的 `officialBudget`：官方样本按星级均匀抽，最多 max(5, ⌊本地样本 / 2⌋) 个——本地没有成绩时官方 5 个就够出建议星级；
-// 本地样本 ≥ 10 时官方最多占总数的 1/3，62 分位落不进官方那一段，本地真打的样本不会被 100 条 Best 淹没。
+// 权重写在 `profile.ts` 的 `officialBudget`（#216）：本地成绩少时官方 Best 全用上（本地 0 条时 100 条全要），本地成绩多了以后官方最多占总数的 1/3，
+// 62 分位落不进官方那一段，本地真打的样本不会被 100 条 Best 淹没。
 
 import type { RulesetId } from '../beatmap/types.ts'
 import { ScoreRank } from '../scoring/rank.ts'
-import type { OnlineScore } from '../online/osuScores.ts'
+import type { OnlineBestScore, OnlineScoreBeatmap } from '../online/osuScores.ts'
 
 /** 官方 Best 的一条口味样本。 */
 export interface OfficialSample {
@@ -28,10 +28,13 @@ export interface OfficialSample {
   readonly creator: string
 }
 
+/** 画像读的成绩字段（#216：Best 的 `OnlineBestScore`；谱面榜的 `OnlineScore` 也是它的超集）。 */
+export type OfficialScoreInput = Pick<OnlineBestScore, 'passed' | 'rank' | 'rulesetId'> & { readonly beatmap: OnlineScoreBeatmap | null }
+
 /** 官方 API 的 `mode_int` / `ruleset_id`。 */
 const MODE_INT: Record<RulesetId, number> = { osu: 0, taiko: 1, catch: 2, mania: 3 }
 
-export function officialSamplesOf(scores: readonly OnlineScore[], mode: RulesetId, maniaKeys: number | null): OfficialSample[] {
+export function officialSamplesOf(scores: readonly OfficialScoreInput[], mode: RulesetId, maniaKeys: number | null): OfficialSample[] {
   const out: OfficialSample[] = []
   const seen = new Set<number>()
   for (const score of scores) {

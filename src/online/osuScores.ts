@@ -6,6 +6,9 @@
 //   · 嵌套的 `user`（`APIUser.cs`：`id`、`username`、`avatar_url`）、`beatmap`（`APIBeatmap.cs`：`id`、`checksum`、`mode_int`、`difficulty_rating`、`total_length`、`cs`）、
 //     `beatmapset`（`APIBeatmapSet.cs:127` 的 `creator`）。
 // 响应是外部数据：类型不对的字段当作缺失；缺了必需字段（id、总分、准确率、连击、评级、用户名）的整条丢掉，不抛。
+// #216：`users/{id}/scores/best` 另走 `parseBestList`：官方 `SoloScoreInfo.User` 是可空的（`SoloScoreInfo.cs:98-99`，`APIUser? User`），
+//   这一路的条目不带嵌套的 `user`；它只喂漫游画像（`src/roam/officialSamples.ts`），所以只要求画像真正读的字段（见 `OnlineBestScore`）。
+//   谱面榜（`beatmaps/{id}/scores`）仍走 `parseSoloScore`：榜上每一行要显示用户名，没有用户的条目照旧丢掉。
 
 import type { RulesetId } from '../beatmap/types.ts'
 import { ScoreRank } from '../scoring/rank.ts'
@@ -53,6 +56,21 @@ export interface OnlineScore {
   statistics: Record<string, number>
   maximumStatistics: Record<string, number>
   beatmap: OnlineScoreBeatmap | null
+}
+
+/**
+ * #216：官方 Best 的一条，只留漫游画像读的字段。JSON 属性名照 `SoloScoreInfo.cs` / `APIBeatmap.cs` / `APIBeatmapSet.cs`（tag `2026.1117.0-lazer`）：
+ * `id`（`:95-96`，`ulong?`）、`passed`（`:30-31`）、`rank`（`:49-52`）、`ruleset_id`（`:24-25`）、`beatmap`（`:101-102`，可空）、`beatmapset`（`:104-116`）；
+ * 谱面的 `id`、`checksum`、`mode_int`、`difficulty_rating`、`cs`、`total_length`（`APIBeatmap.cs:16-17,25-26,43-47,56-57,68-73`），谱面集的 `creator`（`APIBeatmapSet.cs:127-128`）。
+ */
+export interface OnlineBestScore {
+  /** 成绩 id；缺失为 null（画像不读它）。 */
+  id: number | null
+  passed: boolean
+  /** 不认识的评级为 null（画像只拿它挡 F）。 */
+  rank: ScoreRank | null
+  rulesetId: number | null
+  beatmap: OnlineScoreBeatmap
 }
 
 export interface ScoreWithPosition {
@@ -157,10 +175,29 @@ export function parseSoloScore(json: unknown): OnlineScore | null {
   }
 }
 
-/** `users/{id}/scores/{type}`：数组；坏条目跳过。不是数组返回 null。 */
+/** 成绩数组（谱面榜的 `scores`）：坏条目跳过。不是数组返回 null。 */
 export function parseScoreList(json: unknown): OnlineScore[] | null {
   if (!Array.isArray(json)) return null
   return json.map(parseSoloScore).filter((s): s is OnlineScore => s !== null)
+}
+
+/** #216：Best 的一条。只有谱面（带整数 `id`）是必需的：没有谱面的成绩对画像没用。 */
+export function parseBestScore(json: unknown): OnlineBestScore | null {
+  if (!isRecord(json)) return null
+  const beatmap = beatmapOf(json.beatmap, json.beatmapset)
+  if (beatmap === null) return null
+  const rank = typeof json.rank === 'string' && Object.hasOwn(RANK_BY_NAME, json.rank) ? RANK_BY_NAME[json.rank]! : null
+  return { id: integer(json.id), passed: json.passed !== false, rank, rulesetId: integer(json.ruleset_id), beatmap }
+}
+
+/**
+ * #216 `users/{id}/scores/best`（`GetUserScoresRequest.cs`，`List<SoloScoreInfo>`）：坏条目跳过。不是数组返回 null；
+ * 非空数组一条都读不出来也返回 null：那是响应形状和我们想的不一样，不是「没有 Best」，不能当成空结果缓存。空数组是合法的空结果。
+ */
+export function parseBestList(json: unknown): OnlineBestScore[] | null {
+  if (!Array.isArray(json)) return null
+  const scores = json.map(parseBestScore).filter((s): s is OnlineBestScore => s !== null)
+  return json.length > 0 && scores.length === 0 ? null : scores
 }
 
 /** `beatmaps/{id}/scores`：`APIScoresCollection`。没有 `scores` 数组返回 null。 */

@@ -774,7 +774,7 @@ function stubBestScores() {
 }
 
 test.describe('#50 D2 漫游画像接官方 Best（路由桩）', () => {
-  test('未登录时调谐抽屉「成绩不足」；登录后建议星级来自官方 Best（6.15 — 7.05），抽屉里多一行说明；Best 只拉一次', async ({ page, baseURL }) => {
+  test('未登录时调谐抽屉「成绩不足」；登录后建议星级来自官方 Best（6.11 — 7.01），抽屉里多一行说明；Best 只拉一次', async ({ page, baseURL }) => {
     test.setTimeout(120_000)
     const errors = collectPageErrors(page)
     await installFakeMirror(page, ROAM_FAKE_SETS, new URL(baseURL!).origin)
@@ -837,9 +837,9 @@ test.describe('#50 D2 漫游画像接官方 Best（路由桩）', () => {
     await expect(page.getByTestId('toolbar-user')).toHaveAttribute('data-phase', 'signedIn')
     await enterRoamFromMainMenu(page)
     await openTuning()
-    // 官方 10 条（6.0 … 6.9）按星级均匀抽 5 条：6.0 / 6.2 / 6.5 / 6.7 / 6.9，62 分位 6.596，区间 ±0.45（`officialSamples.test.mts` 同一组手算）。
-    await expect(page.getByTestId('roam-stars-locked')).toContainText('★ 6.15 — 7.05')
-    await expect(page.getByTestId('roam-official-note')).toHaveText(zhRoam['roam.stage.official_note'].replace('{count}', '5'))
+    // #216：本地没有成绩时官方 Best 全部进画像（以前只抽 5 条）：10 条 6.0 … 6.9，62 分位 6.5 + 0.58 × 0.1 = 6.558，区间 ±0.45 取两位小数。
+    await expect(page.getByTestId('roam-stars-locked')).toContainText('★ 6.11 — 7.01')
+    await expect(page.getByTestId('roam-official-note')).toHaveText(zhRoam['roam.stage.official_note'].replace('{count}', '10'))
     expect(bestCalls).toEqual(['/api/osu/v2/users/7/scores/best?mode=osu&limit=100'])
     expect(errors).toEqual([])
   })

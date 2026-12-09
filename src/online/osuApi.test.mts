@@ -162,6 +162,64 @@ test('Best：换了用户不读上一个用户的缓存；clear() 清掉全部 B
   assert.equal(t.calls.length, before + 1, '谱面榜的内存缓存也清了')
 })
 
+// #216：Best 条目不带嵌套 user（`SoloScoreInfo.cs:98-99` 可空）；读不出来的非空响应不能被当成空结果缓存 24 小时。
+const bestNoUser = (id: number): Record<string, unknown> => {
+  const raw: Record<string, unknown> = score(id)
+  delete raw.user
+  return raw
+}
+
+test('#216 Best：条目没有 user 照样读出来、写进缓存', async () => {
+  const t = setup({ 'users/7/scores/best': [bestNoUser(1), bestNoUser(2)] })
+  const res = await t.api.bestScores('osu')
+  assert.deepEqual(res.ok && res.value.scores.map((s) => s.beatmap.checksum), ['md5-1', 'md5-2'])
+  const again = new OsuApi({ get: async (p) => { t.calls.push(p); return [] }, userId: () => 7, now: () => 1_000_000, store: t.store })
+  const cached = await again.bestScores('osu')
+  assert.deepEqual(cached.ok && cached.value.scores.map((s) => s.beatmap.checksum), ['md5-1', 'md5-2'])
+  assert.equal(t.calls.length, 1)
+})
+
+test('#216 Best：非空数组一条都读不出来 → unavailable，不写缓存（下一个会话照常再拉）', async () => {
+  const t = setup({ 'users/7/scores/best': [{ bogus: true }, { id: 3 }] })
+  assert.deepEqual(await t.api.bestScores('osu'), { ok: false, reason: 'unavailable' })
+  assert.deepEqual(await t.store.keys(), [])
+  const next = new OsuApi({ get: async (p) => { t.calls.push(p); return [bestNoUser(4)] }, userId: () => 7, now: () => 1_000_000, store: t.store })
+  const res = await next.bestScores('osu')
+  assert.deepEqual(res.ok && res.value.scores.map((s) => s.id), [4])
+})
+
+test('#216 Best：修复前写进缓存的空结果（旧版缓存）不再算数，24 小时之内也重新拉', async () => {
+  const t = setup({ 'users/7/scores/best': [bestNoUser(1)] })
+  await t.store.set('best:7:osu', { userId: 7, mode: 'osu', fetchedAt: 1_000_000, scores: [] })
+  const res = await t.api.bestScores('osu')
+  assert.deepEqual(res.ok && res.value.scores.map((s) => s.id), [1])
+  assert.deepEqual(t.calls, [BEST_PATH])
+})
+
+test('#216 Best：登录浮层的「刷新」完成后通知订阅方（漫游据此重读画像）；退订后不再通知', async () => {
+  const t = setup({ 'users/7/scores/best': [bestNoUser(1)] })
+  await t.api.bestScores('osu')
+  let heard = 0
+  const off = t.api.subscribeRefreshed(() => void (heard += 1))
+  await t.api.refresh()
+  assert.equal(heard, 1)
+  off()
+  await t.api.refresh()
+  assert.equal(heard, 1)
+})
+
+test('#217 Best：首次拉失败、存储里也没有这个模式时，「刷新」之后自动拉不再被本会话的失败记录拦住', async () => {
+  let fail = true
+  const t = setup({ 'users/7/scores/best': () => { if (fail) throw new AccountApiError(503); return [bestNoUser(1)] } })
+  assert.deepEqual(await t.api.bestScores('osu'), { ok: false, reason: 'unavailable' })
+  assert.deepEqual(await t.store.keys(), [], '前提：存储里没有这个模式，「刷新」不会替它重拉')
+  fail = false
+  await t.api.refresh()
+  const res = await t.api.bestScores('osu')
+  assert.deepEqual(res.ok && res.value.scores.map((s) => s.id), [1])
+  assert.equal(t.calls.length, 2)
+})
+
 test('谱面榜：请求路径（type=global、mode、mods[]）；3 分钟内存缓存，key = 谱面 + 模式 + mods', async () => {
   const t = setup({ 'beatmaps/75/scores': { scores: [score(1)], score_count: 1, user_score: null } })
   const r = await t.api.beatmapScores({ beatmapId: 75, mode: 'osu', mods: null })
