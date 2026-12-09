@@ -871,3 +871,80 @@ test('#217 reprofile({ keepOnAir: false })：在播的 list[0] 不在响（刷�
   await session.reprofile({ keepOnAir: false })
   assert.deepEqual(ids(session), [7, 8, 9])
 })
+
+// ---- #218：调谐改了，台上的接下来几张立即按新条件重排（被动预下载进缓存的不钉） ----
+
+/** 陌生谱师的 8 张（3.1–4.5★，300 s）与常打谱师 fav 的 2 张（4★，120 s）。 */
+const stranger = (id: number): RoamSet => set({ setId: id, creator: `s${id}`, title: `S${id}`, difficulties: [diff({ beatmapId: id * 10, stars: 3 + id * 0.1, lengthSec: 300, md5: `md5-${id * 10}` })] })
+const favSet = (id: number): RoamSet => set({ setId: id, creator: 'Fav', title: `F${id}`, difficulties: [diff({ beatmapId: id * 10, stars: 4, lengthSec: 120, md5: `md5-${id * 10}` })] })
+const tasteProfile: RoamProfile = { ...EMPTY_PROFILE, mapperFrequency: new Map([['fav', 5]]), preferredLengthSec: 120, tasteWeight: 1 }
+
+test('#218 retune：探索度 100% 调回 0%，list[1..] 里被动预下载进缓存、在下的「换换口味」立即换成常打谱师的谱面；在播的 list[0] 不动；池重新翻', async () => {
+  const cached = new Set<number>()
+  const { w, session } = world({
+    sets: [1, 2, 3, 4, 5, 6, 7, 8].map(stranger),
+    listSize: 5,
+    loadProfile: async () => tasteProfile,
+    keepInPlace: (id) => cached.has(id),
+    filters: filters({ stars: [3, 5], listSize: 5, exploration: 1 }),
+  })
+  await session.fill()
+  const before = session.list()
+  assert.equal(before.length, 5)
+  assert.ok(before.slice(1).every((c) => c.reason === 'explore'), JSON.stringify(before.map((c) => c.reason)))
+  // 预下载窗口把第 2、3 张下进了漫游缓存，第 4 张在下。
+  cached.add(before[1]!.set.setId)
+  cached.add(before[2]!.set.setId)
+  w.views.set(before[3]!.set.setId, { phase: 'downloading', progress: 0.4 })
+  // 按谱师捞到的候选落池；玩家把探索度拉回 0。
+  w.sets.push(favSet(21), favSet(22))
+  w.filters = { ...w.filters, exploration: 0 }
+  const rearms = w.rearms
+  session.retune()
+  const after = session.list()
+  assert.equal(after[0], before[0], '在播的那张不动')
+  assert.deepEqual(after.slice(1, 3).map((c) => [c.set.setId, c.reason]), [[21, 'mapper'], [22, 'mapper']], '「下一首」是常打谱师的')
+  assert.ok(after.slice(1).every((c) => c.reason !== 'explore'), JSON.stringify(after.map((c) => c.reason)))
+  assert.equal(after.length, 5)
+  assert.equal(w.rearms, rearms + 1, '池清掉放弃冷却、按新条件从头翻')
+  await tick()
+  assert.deepEqual(w.snapshots.map.get('current')?.list.map((c) => c.set.setId), after.map((c) => c.set.setId), '快照跟着写')
+})
+
+test('#218 retune：不合新条件的卡撤下、按池补满；开局的那张与开局时预下载的目标原位不动', async () => {
+  const { w, session } = world({ listSize: 4, hold: true })
+  await session.fill()
+  assert.deepEqual(ids(session), [1, 2, 3, 4])
+  void session.play(10)
+  await tick()
+  w.release(1)
+  await tick()
+  session.onGameplayStarted({ md5: 'md5-10', mods: [] })
+  await tick()
+  assert.equal(session.nextPhase().phase, 'preparing', '开局时预下载了 2')
+  // 星级调到 5.5–6.5：台上的 3、4 不合，撤下；1（在跑）、2（预下载目标）不动。
+  w.filters = { ...w.filters, stars: [5.5, 6.5] }
+  w.sets.push(mk(7, 6), mk(8, 6))
+  session.retune()
+  assert.deepEqual(ids(session), [1, 2, 7, 8])
+  assert.deepEqual(w.cancels, [], '在跑的、预下载的下载都不取消')
+})
+
+test('#218 retune 之前（只 topUp）列表已满时什么都不换：这就是缺陷本身', async () => {
+  const { w, session } = world({ sets: [1, 2, 3, 4, 5, 6].map(stranger), listSize: 3, loadProfile: async () => tasteProfile, filters: filters({ stars: [3, 5], listSize: 3, exploration: 1 }) })
+  await session.fill()
+  const before = ids(session)
+  w.sets.push(favSet(21))
+  w.filters = { ...w.filters, exploration: 0 }
+  session.topUp()
+  assert.deepEqual(ids(session), before, 'topUp 只加不换')
+  session.retune()
+  assert.equal(session.list()[1]!.set.setId, 21)
+})
+
+test('#218 favoriteMappers：读此刻的画像', async () => {
+  const { session } = world({ loadProfile: async () => ({ ...EMPTY_PROFILE, mapperFrequency: new Map([['fav', 5], ['b', 2], ['once', 1]]) }) })
+  assert.deepEqual(session.favoriteMappers(3), [], '画像还没读')
+  await session.fill()
+  assert.deepEqual(session.favoriteMappers(3), ['fav', 'b'])
+})

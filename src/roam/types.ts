@@ -80,7 +80,8 @@ export interface RoamFilters {
   readonly source: RoamSource
 }
 
-export type RoamReason = 'tags' | 'mapper' | 'stars' | 'explore'
+/** #218 加 `length`（合你的曲长偏好，`rank.ts`）。 */
+export type RoamReason = 'tags' | 'mapper' | 'length' | 'stars' | 'explore'
 
 export interface RoamCard {
   readonly set: RoamSet

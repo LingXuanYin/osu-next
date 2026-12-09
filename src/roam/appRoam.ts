@@ -20,7 +20,7 @@ import { officialSamplesOf, type OfficialSample } from './officialSamples.ts'
 import { osuApi } from '../online/appOsuApi.ts'
 import { osuAccount } from '../online/appAccount.ts'
 import { apiRulesetOf } from '../online/osuScores.ts'
-import { createRoamSearcher } from './query.ts'
+import { createRoamSearcher, MAPPER_SEARCH_TOP } from './query.ts'
 import { createRoamSession, OFFLINE_PROFILE_OWNER, type RoamDownloads, type RoamSession, type RoamSessionSnapshot } from './session.ts'
 import { roamCache, setRoamCacheLivePins } from './appRoamCache.ts'
 import { clearRoamData, type SaveResult } from './roamCache.ts'
@@ -92,6 +92,8 @@ export function createAppRoam(options: AppRoamOptions): AppRoam {
     setting: currentBrowseMirrorSetting,
     // #133：已登录时先从官方搜索拿候选（规则同谱面列表，`src/mirror/policy.ts`）。
     signedIn: osuSignedIn,
+    // #218：已登录、探索度中低时按画像里的常打谱师穿插官方搜索（`query.ts` 头注释）。
+    favoriteMappers: () => session?.favoriteMappers(MAPPER_SEARCH_TOP) ?? [],
     random: () => Math.random(),
   })
 

@@ -20,6 +20,7 @@ export default {
   'roam.card.bpm': '{bpm} BPM',
   'roam.reason.stars': '星级贴合',
   'roam.reason.mapper': '常打的谱师',
+  'roam.reason.length': '合你的曲长偏好',
   'roam.reason.tags': 'tag 命中',
   'roam.reason.explore': '换换口味',
   'roam.card.relaxed': '已放宽 tag',

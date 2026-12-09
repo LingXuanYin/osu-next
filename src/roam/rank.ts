@@ -15,10 +15,25 @@
 // #120 新增（有意偏离官方，见 #87；上游的口味只来自官方成绩，打分里没有这几项）：
 //   · 口味中心：画像有 `tasteStars` 时，星级项 = 区间贴合 × (1 − 0.5w) + 口味贴合 × 0.5w（w = `tasteWeight`，样本数 / 5），口味贴合用同一个半径；
 //     时长、谱师两项也乘 w：一两局就开始起作用，样本越多越重。卡上的 `starFit` 仍是区间贴合（界面的「星级贴合」）。
-//   · 跳过的负反馈（轻）：同一位谱师每次（按新近衰减）扣 `SKIP_MAPPER_PENALTY`，封顶 `SKIP_MAPPER_CAP`；离跳过的星级 `SKIP_STAR_WIDTH` 以内按距离线性扣，
-//     每次至多 `SKIP_STAR_PENALTY`，封顶 `SKIP_STAR_CAP`。
+//   · 跳过的负反馈（轻）：同一位谱师每次（按新近衰减）扣 `SKIP_MAPPER_PENALTY`，封顶 `SKIP_MAPPER_CAP`。
 //   · 历史里有结局的集合（`avoidSetIds`）算 spent，垫底（跨会话去重）。
 //   · `rerankTail`：前进之后按新口味重排列表的尾部，钉住的卡（在播、预下载、在下）原位不动。上游只加不换（`MainWindow.xaml.cs:1973-2012`）。
+// #218 有意偏离出处（所有者：「即使我调了符合口味，还是不停刷星级贴合的曲子」；「去掉连跳对星级中心的负反馈 那不更是全都是星级贴合了吗，
+// 我理解这个不是推荐条件而是筛选条件吧？」）。星级区间是硬筛选（`eligible()` 已按 [下限, 上限] 筛过），熟悉度里的星级项降成区间内的温和微调，
+// 重心交给真正的口味信号（常打的谱师、偏好曲长）：
+//   · 熟悉度三项的权重：星级 0.73 → `STAR_WEIGHT` 0.2，时长 0.12 → `LENGTH_WEIGHT` 0.3，谱师 0.15 → `MAPPER_WEIGHT` 0.5（合计仍是 1）。
+//     tag 项 0.12（`TAG_WEIGHT`）、探索项 0.55·探索度·随机（`EXPLORATION_WEIGHT`）不变。
+//   · 熟悉度 1 − 0.55·探索度 → 1 − 探索度（`FAMILIARITY_DROP` 0.55 → 1）：谱师分只落在少数几集上，探索度 100% 时上游还留着 0.45 的熟悉度，
+//     常打谱师的那几集（口味项最多 0.45·0.8）照样压过随机项，拉到「换换口味」台上还是同一位谱师（所有者：「调到换换口味生效了」，这一头不能丢）。
+//     改成 100% 时口味项归零、只看随机；默认 45% 时熟悉度 0.55，口味项仍是大头。
+//   · 谱师分：上游 count / 最大频次（`:66`、`:107`），常打谱师占 Best 30 次时，打过 1 次的谱师只有 0.03；改成 count / min(最大频次, `MAPPER_SATURATION` = 3)，
+//     封顶 1：打过 3 次就算满分，1 次 1/3、2 次 2/3。
+//   · 理由（上游 `:164-168`：tag > 谱师分 > 0.3 > 星级 ≥ 0.5 > 探索）：tag 命中 > 常打的谱师（画像里至少 `MAPPER_REASON_MIN_PLAYS` = 2 次，不再看谱师分 > 0.3）
+//     > 换换口味（只在探索项真的压过口味项时：0.55·探索度·随机 > 熟悉度·口味分；探索度 0 时永远不是）> 合你的曲长偏好（新增，时长贴合 ≥ `LENGTH_REASON_FIT`）
+//     > 星级贴合（其余：反正都在区间里）。上游星级贴合 < 0.5 就标「探索」，探索度 0 时也一样。
+//   · 去掉跳过对星级的扣分（#120 的 `SKIP_STAR_PENALTY` 0.05 / `SKIP_STAR_WIDTH` 0.6 / `SKIP_STAR_CAP` 0.12）：浏览时连跳几首正中星级的谱面，会把自己的水平中心扣下去，
+//     把区间边上的谱面顶到前面。跳过的谱师照旧轻扣。
+//   · `rerankTail` 保留下来的卡换成这次算出的分数与理由（以前沿用旧卡对象，调回探索度 0 之后还标着「换换口味」）；分数、理由都没变时才沿用旧对象，界面不重建。
 
 import { eligible, hasTag } from './filter.ts'
 import type { RoamProfile } from './profile.ts'
@@ -44,17 +59,26 @@ export const TASTE_STAR_SHARE = 0.5
 /** #120：同一位谱师每跳过一次（新近权重 1）扣的分。 */
 export const SKIP_MAPPER_PENALTY = 0.08
 export const SKIP_MAPPER_CAP = 0.2
-/** #120：跳过的星级正中扣的分（新近权重 1），离开 `SKIP_STAR_WIDTH` 星线性降到 0。 */
-export const SKIP_STAR_PENALTY = 0.05
-export const SKIP_STAR_WIDTH = 0.6
-export const SKIP_STAR_CAP = 0.12
 
-/** #120：跳过的负反馈（见文件头）。 */
-function skipPenalty(profile: RoamProfile, creator: string, stars: number): number {
-  const mapper = Math.min(SKIP_MAPPER_CAP, SKIP_MAPPER_PENALTY * (profile.skipMappers.get(creator) ?? 0))
-  let near = 0
-  for (const skip of profile.skipStars) near += SKIP_STAR_PENALTY * skip.weight * clamp01(1 - Math.abs(stars - skip.stars) / SKIP_STAR_WIDTH)
-  return mapper + Math.min(SKIP_STAR_CAP, near)
+/** #218 熟悉度三项的权重（上游 0.73 / 0.12 / 0.15，见文件头）。 */
+export const STAR_WEIGHT = 0.2
+export const LENGTH_WEIGHT = 0.3
+export const MAPPER_WEIGHT = 0.5
+/** tag 项与探索项（上游原值）。 */
+export const TAG_WEIGHT = 0.12
+export const EXPLORATION_WEIGHT = 0.55
+/** #218：熟悉度 = 1 − `FAMILIARITY_DROP`·探索度（上游 0.55）。 */
+export const FAMILIARITY_DROP = 1
+/** #218：谱师分在这么多次处封顶（上游按最大频次归一）。 */
+export const MAPPER_SATURATION = 3
+/** #218：画像里至少打过这么多次才标「常打的谱师」（上游谱师分 > 0.3）。 */
+export const MAPPER_REASON_MIN_PLAYS = 2
+/** #218：时长贴合到这里才标「合你的曲长偏好」（容差 180 s 下约 ±27 s）。 */
+export const LENGTH_REASON_FIT = 0.85
+
+/** #120：跳过的负反馈（见文件头；#218 起只剩谱师）。 */
+function skipPenalty(profile: RoamProfile, creator: string): number {
+  return Math.min(SKIP_MAPPER_CAP, SKIP_MAPPER_PENALTY * (profile.skipMappers.get(creator) ?? 0))
 }
 
 /** mulberry32：给漫游会话一个可复现的随机序列（`random` 注入的是种子来源，排序用它派生的序列）。 */
@@ -83,7 +107,8 @@ export function rankCandidates(sets: readonly RoamSet[], ctx: RankContext): Roam
   const starRadius = Math.max(0.2, (fitHi - fitLo) / 2)
   let maxMapper = 1
   for (const n of profile.mapperFrequency.values()) maxMapper = Math.max(maxMapper, n)
-  const familiarity = 1 - f.exploration * 0.55
+  const mapperScale = Math.min(maxMapper, MAPPER_SATURATION)
+  const familiarity = 1 - f.exploration * FAMILIARITY_DROP
   const w = clamp01(profile.tasteWeight)
   const tasteShare = profile.tasteStars === null ? 0 : TASTE_STAR_SHARE * w
 
@@ -94,7 +119,8 @@ export function rankCandidates(sets: readonly RoamSet[], ctx: RankContext): Roam
     const tagFit = f.includeTags.length === 0 ? 0 : tagHits / f.includeTags.length
     const relaxed = ctx.relaxTags === true && f.includeTags.length > 0 && tagHits === 0
     const creator = set.creator.toLowerCase()
-    const mapperFit = (w * (profile.mapperFrequency.get(creator) ?? 0)) / maxMapper
+    const mapperPlays = profile.mapperFrequency.get(creator) ?? 0
+    const mapperFit = w * clamp01(mapperPlays / mapperScale)
 
     let pick: RoamCard | null = null
     for (const d of set.difficulties) {
@@ -102,11 +128,18 @@ export function rankCandidates(sets: readonly RoamSet[], ctx: RankContext): Roam
       const starFit = clamp01(1 - Math.abs(d.stars - starCenter) / starRadius)
       const tasteFit = profile.tasteStars === null ? 0 : clamp01(1 - Math.abs(d.stars - profile.tasteStars) / starRadius)
       const starScore = starFit * (1 - tasteShare) + tasteFit * tasteShare
-      const lengthFit = profile.preferredLengthSec === null ? 0 : w * clamp01(1 - Math.abs(d.lengthSec - profile.preferredLengthSec) / LENGTH_TOLERANCE_SEC)
+      const lengthMatch = profile.preferredLengthSec === null ? 0 : clamp01(1 - Math.abs(d.lengthSec - profile.preferredLengthSec) / LENGTH_TOLERANCE_SEC)
+      const lengthFit = w * lengthMatch
       const discovery = ctx.random()
-      const score =
-        familiarity * (starScore * 0.73 + lengthFit * 0.12 + mapperFit * 0.15) + f.exploration * 0.55 * discovery + tagFit * 0.12 - skipPenalty(profile, creator, d.stars)
-      const reason: RoamReason = tagFit > 0 ? 'tags' : mapperFit > 0.3 ? 'mapper' : starFit >= 0.5 ? 'stars' : 'explore'
+      const taste = familiarity * (starScore * STAR_WEIGHT + lengthFit * LENGTH_WEIGHT + mapperFit * MAPPER_WEIGHT)
+      const explore = f.exploration * EXPLORATION_WEIGHT * discovery
+      const score = taste + explore + tagFit * TAG_WEIGHT - skipPenalty(profile, creator)
+      const reason: RoamReason =
+        tagFit > 0 ? 'tags'
+        : mapperPlays >= MAPPER_REASON_MIN_PLAYS ? 'mapper'
+        : explore > taste ? 'explore'
+        : lengthMatch >= LENGTH_REASON_FIT ? 'length'
+        : 'stars'
       const card: RoamCard = { set, diff: d, score, starFit, reason, tier: tierOf(set, d, ctx), relaxed }
       // 同一集合里：fresh 的难度优先，再比分数；严格大于，并列取先出现的。
       if (pick === null || (card.tier === 'fresh' && pick.tier === 'spent') || (card.tier === pick.tier && card.score > pick.score)) pick = card
@@ -137,14 +170,20 @@ export function appendOnly(current: readonly RoamCard[], ranked: readonly RoamCa
 
 /**
  * #120：前进之后按新口味重排列表的尾部。`isPinned` 为真的卡（在播的、预下载的、在下的）原位不动；其余位置按 `ranked` 的顺序重填
- * （同一张难度沿用原来的卡对象，界面不重建它），`ranked` 不够时用原来没钉住的卡按原顺序补；集合不重复，张数不变。有意偏离官方，见 #87（上游只加不换）。
+ * （#218：同一张难度换成这次算出的卡，分数、理由与星级贴合都没变时才沿用原来的卡对象，界面不重建它），`ranked` 不够时用原来没钉住的卡按原顺序补；
+ * 集合不重复，张数不变。有意偏离官方，见 #87（上游只加不换）。
  */
 export function rerankTail(current: readonly RoamCard[], ranked: readonly RoamCard[], isPinned: (card: RoamCard, index: number) => boolean): RoamCard[] {
   const slots: (RoamCard | null)[] = current.map((c, i) => (isPinned(c, i) ? c : null))
   const taken = new Set<number>()
   for (const c of slots) if (c !== null) taken.add(c.set.setId)
   const byBeatmap = new Map(current.map((c) => [c.diff.beatmapId, c]))
-  const queue = [...ranked.map((c) => byBeatmap.get(c.diff.beatmapId) ?? c), ...current.filter((_, i) => slots[i] === null)]
+  const same = (a: RoamCard, b: RoamCard): boolean => a.score === b.score && a.reason === b.reason && a.starFit === b.starFit && a.tier === b.tier && a.relaxed === b.relaxed
+  const fresh = (c: RoamCard): RoamCard => {
+    const old = byBeatmap.get(c.diff.beatmapId)
+    return old !== undefined && same(old, c) ? old : c
+  }
+  const queue = [...ranked.map(fresh), ...current.filter((_, i) => slots[i] === null)]
   let q = 0
   for (let i = 0; i < slots.length; i++) {
     if (slots[i] !== null) continue
@@ -156,4 +195,13 @@ export function rerankTail(current: readonly RoamCard[], ranked: readonly RoamCa
     q++
   }
   return slots.filter((c): c is RoamCard => c !== null)
+}
+
+/** #218：按谱师捞候选（`query.ts`）用的常打谱师（小写）：画像里至少 `MAPPER_REASON_MIN_PLAYS` 次，次数多的在前，同次数按名字；最多 `limit` 位。 */
+export function favoriteMappers(profile: RoamProfile, limit: number): string[] {
+  return [...profile.mapperFrequency]
+    .filter(([name, n]) => name !== '' && n >= MAPPER_REASON_MIN_PLAYS)
+    .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+    .slice(0, Math.max(0, limit))
+    .map(([name]) => name)
 }

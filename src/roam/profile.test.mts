@@ -126,7 +126,7 @@ test('空输入：样本 0、没有建议', () => {
   assert.equal(p.tasteWeight, 0)
   assert.equal(p.avoidSetIds.size, 0)
   assert.equal(p.skipMappers.size, 0)
-  assert.deepEqual(p.skipStars, [])
+  assert.equal('skipStars' in p, false, '#218：不再记跳过的星级')
 })
 
 // ---- #120：漫游历史进画像 -------------------------------------------------------------------------------------------------------
@@ -193,7 +193,7 @@ test('#120 跨会话去重：历史里玩过、辅助、自动、跳过、听过
   assert.deepEqual([...buildProfile([], [], 'osu', null, history).avoidSetIds].sort(), [1, 2, 3, 4, 5])
 })
 
-test('#120 负反馈：本模式最近的跳过（至多 RECENT_SKIPS 条，新的权重 1，往前每条乘 SKIP_DECAY）记下谱师与星级', () => {
+test('#120 负反馈：本模式最近的跳过（至多 RECENT_SKIPS 条，新的权重 1，往前每条乘 SKIP_DECAY）记下谱师；#218 起不记星级', () => {
   assert.equal(RECENT_SKIPS, 10)
   assert.ok(SKIP_DECAY > 0.5 && SKIP_DECAY < 1)
   const history = [
@@ -205,14 +205,11 @@ test('#120 负反馈：本模式最近的跳过（至多 RECENT_SKIPS 条，新�
   const p = buildProfile([], [], 'osu', null, history)
   near(p.skipMappers.get('alpha')!, 1 + SKIP_DECAY)
   assert.equal(p.skipMappers.has('bravo'), false, '别的模式的跳过不算')
-  assert.deepEqual(p.skipStars.map((x) => x.stars), [4, 4.5])
-  near(p.skipStars[1]!.weight, SKIP_DECAY)
+  assert.equal('skipStars' in p, false, '#218：跳过不再拉低星级中心')
 
   const many = Array.from({ length: 14 }, (_, i) => h('skipped', { creator: 'c', at: 1000 - i }))
   const capped = buildProfile([], [], 'osu', null, many)
-  assert.equal(capped.skipStars.length, RECENT_SKIPS)
   near(capped.skipMappers.get('c')!, Array.from({ length: RECENT_SKIPS }, (_, i) => SKIP_DECAY ** i).reduce((a, b) => a + b, 0))
   const noCreator = buildProfile([], [], 'osu', null, [h('skipped', { creator: undefined })])
-  assert.equal(noCreator.skipMappers.size, 0, '旧记录没记谱师：只记星级')
-  assert.equal(noCreator.skipStars.length, 1)
+  assert.equal(noCreator.skipMappers.size, 0, '旧记录没记谱师：什么都不记')
 })
