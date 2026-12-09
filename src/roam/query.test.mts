@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import type { SearchWithOutcome, SearchWithRequest } from '../mirror/mirrorClient.ts'
 import type { SessionPick } from '../mirror/policy.ts'
 import { AllMirrorsFailedError, MirrorError, type MirrorId, type MirrorSetting } from '../mirror/types.ts'
-import { createRoamSearcher, parseRoamOfficial, parseRoamSearch, planRoamSearch, roamOfficialPath, roamPageUrl, ROAM_OFFICIAL_SORTS, ROAM_SORTS } from './query.ts'
+import { createRoamSearcher, creatorTerm, parseRoamOfficial, parseRoamSearch, planRoamSearch, roamMapperPath, roamOfficialPath, roamPageUrl, ROAM_OFFICIAL_SORTS, ROAM_SORTS } from './query.ts'
 import { checkApiQuery } from '../online/osuRelayProtocol.ts'
 import { filters } from './fixtures.mts'
 
@@ -387,4 +387,141 @@ test('#133 搜索器：官方失败回退镜像（镜像用自己的偏移游标
   const locked = fakeOfficialClient(5, new Set(['official']))
   await assert.rejects(createRoamSearcher({ searchWith: locked.searchWith, filters: () => filters(), setting: () => 'official', signedIn: () => false, random: () => 0, pageSize: 50 }).search(0), (e: unknown) => e instanceof AllMirrorsFailedError)
   assert.deepEqual(locked.log, [`official 0 ${ROAM_OFFICIAL_SORTS[0]}`])
+})
+
+// ---- #218 按谱师捞候选 ----
+
+test('#218 谱师条件：照官方客户端语法写成 creator="<名字>"，放在 q 的最前面（截断也不丢），其余条件同常规页；过得了中转白名单；带引号、控制字符、空名字不搜', () => {
+  assert.equal(creatorTerm('fav mapper'), 'creator="fav mapper"')
+  assert.equal(creatorTerm('  a  '), 'creator="a"')
+  assert.equal(creatorTerm('bad"name'), null)
+  assert.equal(creatorTerm(`x${String.fromCharCode(7)}`), null)
+  assert.equal(creatorTerm(' '), null)
+  const f = filters({ mode: 'osu', stars: [4.15, 5.05], lengthSec: [0, null] })
+  const p = officialParams(roamMapperPath(f, 'fav mapper', null)!)
+  assert.equal(p.get('q'), 'creator="fav mapper" stars>=4.15 stars<=5.05')
+  assert.equal(p.get('sort'), ROAM_OFFICIAL_SORTS[0])
+  assert.equal(checkApiQuery('beatmapsets/search', p).kind, 'ok')
+  assert.equal(officialParams(roamMapperPath(f, 'fav', { page: '1' })!).get('cursor[page]'), '1')
+  assert.equal(roamMapperPath(f, 'bad"name', null), null)
+})
+
+/** 假的 searchWith（谱师版）：记 `<源> <q>`；`creator=` 的查询交给 `mapperPage`，常规官方页每页 2 个新集合；`failMapper` 时谱师查询抛错。 */
+function fakeMapperClient(mapperPage: (q: string, cursor: string | null) => { ids: number[]; next: boolean } | 'fail') {
+  const log: string[] = []
+  let generic = 5000
+  const searchWith = async <T,>(request: SearchWithRequest<T>): Promise<SearchWithOutcome<T>> => {
+    const failures: MirrorError[] = []
+    for (const source of request.mirrors({ current: () => 'mino', succeeded: () => {} })) {
+      const url = request.urlOf(source)
+      if (source !== 'official') {
+        log.push(`${source}`)
+        return { result: request.parse(source, [rawSet({ id: generic++ })]), mirror: source, failures }
+      }
+      const p = officialParams(url)
+      const q = p.get('q') ?? ''
+      log.push(`official ${q}${p.has('cursor[page]') ? ` @${p.get('cursor[page]')}` : ''}`)
+      if (q.startsWith('creator=')) {
+        const out = mapperPage(q, p.get('cursor[page]'))
+        if (out === 'fail') {
+          failures.push(new MirrorError(source, 'http', 'down'))
+          continue
+        }
+        const body = { beatmapsets: out.ids.map((id) => rawSet({ id })), cursor: out.next ? { page: String(Number(p.get('cursor[page]') ?? 0) + 1) } : null }
+        return { result: request.parse(source, body), mirror: source, failures }
+      }
+      const body = { beatmapsets: [rawSet({ id: generic++ }), rawSet({ id: generic++ })], cursor: { page: '9' } }
+      return { result: request.parse(source, body), mirror: source, failures }
+    }
+    throw new AllMirrorsFailedError(failures)
+  }
+  return { searchWith, log }
+}
+
+const mapperSearcher = (client: ReturnType<typeof fakeMapperClient>, over: Partial<Parameters<typeof createRoamSearcher>[0]> = {}) =>
+  createRoamSearcher({
+    searchWith: client.searchWith,
+    filters: () => filters({ stars: [4, 5], lengthSec: [0, null], exploration: 0 }),
+    setting: () => 'auto',
+    signedIn: () => true,
+    favoriteMappers: () => ['alpha', 'bravo', 'charlie', 'delta'],
+    random: () => 0,
+    pageSize: 50,
+    ...over,
+  })
+
+test('#218 搜索器：已登录、探索度低时谱师页与常规页交替，第一页先给谱师页；在前 3 位之间轮流、不连着搜同一位；每位最多 2 页', async () => {
+  const client = fakeMapperClient((q) => ({ ids: [q.length * 100 + (q.includes('alpha') ? 1 : q.includes('bravo') ? 2 : 3)], next: true }))
+  const s = mapperSearcher(client)
+  const mirrors: string[] = []
+  for (let i = 0; i < 14; i++) mirrors.push((await s.search(0)).mirror)
+  assert.ok(mirrors.every((m) => m === 'official'))
+  const mapperOf = (line: string): string | null => /creator="([^"]+)"/.exec(line)?.[1] ?? null
+  const seq = client.log.map(mapperOf)
+  assert.deepEqual(seq, ['alpha', null, 'bravo', null, 'charlie', null, 'alpha', null, 'bravo', null, 'charlie', null, null, null], '轮流、交替；第 4 位不搜；每位 2 页之后只剩常规页')
+  assert.ok(client.log[6]!.endsWith('@1'), '同一位的第 2 页带着游标')
+  assert.equal(client.log.length, 14, '一次调用一个请求：没有多发')
+})
+
+test('#218 搜索器：谱师页落空或失败，同一次调用回到常规页（池不会当成挖空了）；这一位不再搜；中止照样抛出', async () => {
+  const errors: unknown[] = []
+  const original = console.error
+  console.error = (...args: unknown[]) => void errors.push(args)
+  try {
+    const client = fakeMapperClient((q) => (q.includes('alpha') ? { ids: [], next: false } : q.includes('bravo') ? 'fail' : { ids: [77], next: false }))
+    const s = mapperSearcher(client, { favoriteMappers: () => ['alpha', 'bravo', 'charlie'] })
+    const drain = (): string[] => client.log.splice(0).map((line) => line.replace(/ @\d+$/, ''))
+    const a = await s.search(0)
+    assert.equal(a.sets.length, 2, 'alpha 空页：同一次调用拿到常规页')
+    assert.deepEqual(drain(), ['official creator="alpha" stars>=4 stars<=5', 'official stars>=4 stars<=5'])
+    await s.search(0) // 常规页
+    client.log.length = 0
+    const c = await s.search(0)
+    assert.equal(c.sets.length, 2, 'bravo 失败：回到常规页（官方常规页照常）')
+    assert.deepEqual(drain(), ['official creator="bravo" stars>=4 stars<=5', 'official stars>=4 stars<=5'])
+    assert.equal(errors.length, 1, '失败带上下文报出来')
+    await s.search(0)
+    client.log.length = 0
+    assert.deepEqual((await s.search(0)).sets.map((x) => x.setId), [77], 'charlie')
+    await s.search(0)
+    client.log.length = 0
+    await s.search(0)
+    assert.deepEqual(drain(), ['official stars>=4 stars<=5'], '三位都搜完了：只剩常规页，不再回头搜 alpha、bravo')
+  } finally {
+    console.error = original
+  }
+  const aborted = new AbortController()
+  const hang = createRoamSearcher({
+    searchWith: async () => {
+      aborted.abort()
+      throw new DOMException('Aborted', 'AbortError')
+    },
+    filters: () => filters({ exploration: 0 }),
+    setting: () => 'auto',
+    signedIn: () => true,
+    favoriteMappers: () => ['alpha'],
+    random: () => 0,
+  })
+  await assert.rejects(hang.search(0, aborted.signal), (e: unknown) => e instanceof DOMException && e.name === 'AbortError')
+})
+
+test('#218 搜索器：没登录、锁定了镜像、有包含 tag、探索度 > 0.6、来源仅本地、画像里没有常打谱师时都不搜谱师页', async () => {
+  const cases: [string, Partial<Parameters<typeof createRoamSearcher>[0]>][] = [
+    ['signed out', { signedIn: () => false }],
+    ['locked mirror', { setting: () => 'osudirect' }],
+    ['include tags', { filters: () => filters({ includeTags: ['stream'], exploration: 0 }) }],
+    ['high exploration', { filters: () => filters({ exploration: 0.65 }) }],
+    ['local source', { filters: () => filters({ exploration: 0, source: 'local' }) }],
+    ['no mappers', { favoriteMappers: () => [] }],
+  ]
+  for (const [name, over] of cases) {
+    const client = fakeMapperClient(() => ({ ids: [1], next: false }))
+    const s = mapperSearcher(client, over)
+    await s.search(0)
+    await s.search(0)
+    assert.ok(client.log.every((line) => !line.includes('creator=')), `${name}: ${client.log.join(' | ')}`)
+  }
+  const edge = fakeMapperClient(() => ({ ids: [1], next: false }))
+  await mapperSearcher(edge, { filters: () => filters({ exploration: 0.6 }) }).search(0)
+  assert.ok(edge.log[0]!.includes('creator="alpha"'), '探索度 0.6 还算中低')
 })

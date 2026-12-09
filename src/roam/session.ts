@@ -22,8 +22,11 @@
 // 主人换了（登录、启动时恢复登录、退出、来源在仅本地与在线 / 混合之间切换；带着游客时期的快照进来）或登录浮层点了刷新，调用方（漫游台）先更新自动星级，
 // 再 `reprofile()`：重读画像、池重新翻，台上不合新条件、新画像的旧卡撤下（在播的 `list[0]`、已经开局的、开局时预下载的不动），按新画像重排、补满。
 // 有意偏离「只加不换」：登录前的卡是按没有官方成绩的画像挑的，留着它们，登录之后台上还是登录前的推荐。
+// #218：调谐（探索度、星级、时长、tag、键数、长条、自动星级）改了，漫游台调 `retune()`：与 `reprofile()` 同一套撤卡、重排、补卡（`reseat`），不重读画像；
+// 只钉在播的 `list[0]`、正在跑的局、开局时预下载的目标——被动预下载进漫游缓存的卡、在下的卡不钉（以前它们钉在原位，从探索度 100% 调回 0% 之后
+// 「下一首」还是那几张「换换口味」）。离开列表的在途下载由预下载窗口取消（`prefetch.ts`：判据是卡还在不在列表里）。本仓自己的接线缺陷，不是偏离出处。
 
-import { appendOnly, rankCandidates, rerankTail, seededRandom, type RankContext } from './rank.ts'
+import { appendOnly, favoriteMappers, rankCandidates, rerankTail, seededRandom, type RankContext } from './rank.ts'
 import { eligible } from './filter.ts'
 import type { ListingCard } from '../mirror/types.ts'
 import type { KvStore } from '../storage/kvStore.ts'
@@ -108,6 +111,11 @@ export interface RoamSession {
    *  按新画像重排，再用池里已有的补。不向池要水，调用方随后 `fill()`。
    *  #217 `keepOnAir: false`：`list[0]` 此刻并没有在响（刷新页面后摆回的旧快照，或那首已经停了、换了），它不合新画像也撤；缺省 `true`。 */
   reprofile(options?: { readonly keepOnAir?: boolean }): Promise<void>
+  /** #218：调谐改了（调用方已把新条件写进设置）：台上不合新条件的卡撤下，`list[1..]` 按新条件重排（只钉在播的 `list[0]`、开局的、开局时预下载的；
+   *  被动预下载进缓存的不钉），再用池里已有的补；池重新翻（清放弃冷却）。不重读画像、不向池要水，调用方随后 `fill()`。 */
+  retune(): void
+  /** #218：此刻画像里的常打谱师（按谱师捞候选用，`query.ts`），最多 `limit` 位。 */
+  favoriteMappers(limit: number): string[]
   /** ▶：不可用（库里、缓存里都没有）就先下载（来源 roam），好了再 present `{ beatmapId, start: true }`。 */
   play(beatmapId: number): Promise<PlayResult>
   skip(beatmapId: number): Promise<void>
@@ -299,13 +307,33 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
     )
   }
 
-  /** #120：按此刻的画像重排列表的尾部（钉住的原位不动）。 */
-  function rerank(): void {
+  /** #120：按此刻的画像重排列表的尾部（钉住的原位不动；#218 `retune` 只钉 `held`）。 */
+  function rerank(isPinned: (card: RoamCard, index: number) => boolean = pinnedInPlace): void {
     if (list.length <= 1) return
-    const pinned = list.filter((c, i) => pinnedInPlace(c, i))
-    const next = rerankTail(list, rankedForList(lastWater !== 'full', pinned), pinnedInPlace)
+    const pinned = list.filter((c, i) => isPinned(c, i))
+    const next = rerankTail(list, rankedForList(lastWater !== 'full', pinned), isPinned)
     if (next.length === list.length && next.every((c, i) => c === list[i])) return
     list = next
+    changed()
+  }
+
+  /** #216 / #218：在播的（`keepOnAir` 时）、已经开局的、开局时预下载的那张。 */
+  const heldBy = (keepOnAir: boolean) => (c: RoamCard, i: number): boolean =>
+    (keepOnAir && i === 0) || (playing !== null && sameCard(playing, c)) || (target !== null && sameCard(target, c))
+
+  /**
+   * #216 / #218：池重新翻；台上不合此刻条件与画像的卡撤下（`held` 的不动），尾部按此刻的条件重排（`pinned` 的原位不动），再用池里已有的补。
+   * `reprofile` 与 `retune` 共用。
+   */
+  function reseat(held: (c: RoamCard, i: number) => boolean, pinned: (c: RoamCard, i: number) => boolean): void {
+    deps.pool.rearm?.()
+    const f = deps.filters()
+    const spentNow = (c: RoamCard): boolean => profile.avoidSetIds.has(c.set.setId) || (c.diff.md5 !== '' && profile.playedMd5.has(c.diff.md5))
+    const fits = (c: RoamCard): boolean =>
+      eligible(c.set, c.diff, f, { relaxIncludeTags: c.relaxed }) && deps.sourceAllows?.(c) !== false && (c.tier === 'spent' || !spentNow(c))
+    list = list.filter((c, i) => held(c, i) || fits(c))
+    rerank(pinned)
+    refill(false)
     changed()
   }
 
@@ -507,17 +535,16 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
       profile = next
       profileStale = false
       listOwner = owner
-      deps.pool.rearm?.()
-      const f = deps.filters()
-      const spentNow = (c: RoamCard): boolean => profile.avoidSetIds.has(c.set.setId) || (c.diff.md5 !== '' && profile.playedMd5.has(c.diff.md5))
-      const fits = (c: RoamCard): boolean =>
-        eligible(c.set, c.diff, f, { relaxIncludeTags: c.relaxed }) && deps.sourceAllows?.(c) !== false && (c.tier === 'spent' || !spentNow(c))
-      const held = (c: RoamCard, i: number): boolean => (keepOnAir && i === 0) || (playing !== null && sameCard(playing, c)) || (target !== null && sameCard(target, c))
-      list = list.filter((c, i) => held(c, i) || fits(c))
-      rerank()
-      refill(false)
-      changed()
+      reseat(heldBy(keepOnAir), pinnedInPlace)
     },
+
+    retune() {
+      if (disposed) return
+      const held = heldBy(true)
+      reseat(held, held)
+    },
+
+    favoriteMappers: (limit) => favoriteMappers(profile, limit),
 
     async play(beatmapId) {
       const card = cardOf(beatmapId)

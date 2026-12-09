@@ -29,6 +29,8 @@ export const RoamStrings = {
   bpm: msg('roam.card.bpm', '{bpm} BPM'),
   reasonStars: msg('roam.reason.stars', 'Fits your star range'),
   reasonMapper: msg('roam.reason.mapper', 'A mapper you play often'),
+  /** #218：没命中谱师和 tag、时长贴着画像里的偏好曲长。 */
+  reasonLength: msg('roam.reason.length', 'Matches your usual length'),
   reasonTags: msg('roam.reason.tags', 'Matches your tags'),
   reasonExplore: msg('roam.reason.explore', 'Something new'),
   relaxed: msg('roam.card.relaxed', 'Tags relaxed'),

@@ -20,6 +20,18 @@
 //     `BeatmapListingSortTabControl.cs:59`）。
 //   · 翻页靠响应里的游标，没有随机起点（游标只能从第一页往后走）；游标同样跟 rotation 与过滤条件绑定，换了就清零。官方说没有下一页之后，同一轮不再请求、给空页，
 //     池子据此换下一轮排序（`pool.ts`）。
+//
+// #218 按谱师捞候选（有意偏离出处：上游 lEttEr93/OsuRoam 只按几种排序轮换翻页，`Services/OsuApiClient.cs:101-118`，从不按谱师搜；
+// 所有者：「即使我调了符合口味，还是不停刷星级贴合的曲子」——通用排序几乎翻不到玩家常打的谱师）：
+//   · 什么时候：已登录、浏览源走官方（自动或锁定官方）、来源不是仅本地、没有包含 tag、探索度 ≤ `MAPPER_SEARCH_MAX_EXPLORATION`，且画像里有常打谱师（`rank.ts` 的 `favoriteMappers`）。
+//   · 怎么穿插：池每要一页（`pool.ts`，每页间隔 1.5 s、会话 24 页的预算不变），谱师页与常规页交替，第一页先给谱师页（第一页可能就够水位）；
+//     谱师页在前 `MAPPER_SEARCH_TOP` 位之间轮流，不连着搜同一位；每位最多 `MAPPER_SEARCH_PAGES` 页，官方说没有下一页就换人。
+//   · 查询：`creator="<名字>"` 写在 `q` 的最前面（截到 `MAX_SEARCH_QUERY` 也不丢），后面接星级、时长、键数，与常规页同一套；语法照官方客户端
+//     `FilterQueryParser.cs:113-116`（`creator` / `author` / `mapper`，`=`），带引号是整词匹配（`FilterCriteria.cs:250-262`；参照树 tag `2026.1117.0-lazer`）。
+//     只试官方，不回退镜像（镜像的谱师语法没确认过）。
+//   · 回落：谱师页搜到空页或失败，这一位在这组条件下不再搜，同一次调用接着按常规轮换搜一页（池不会把它当成「挖空了」）。
+//   · 请求数：谱师页顶替的是常规页（同一份页预算、同样的间隔），镜像请求只会更少；额外的请求只有「谱师页落空、同一次调用再搜常规页」那一次，
+//     同一组过滤条件下最多 `MAPPER_SEARCH_TOP` 次。谱师页本身同一组条件下最多 `MAPPER_SEARCH_TOP` × `MAPPER_SEARCH_PAGES` 次。
 
 import { categoryStatuses, MODE_BY_INT, MODE_BY_NAME, MODE_INT, officialCoverUrl, officialPreviewUrl, statusOf, trustedMediaUrl } from '../mirror/adapters.ts'
 import type { SearchWithOutcome, SearchWithRequest } from '../mirror/mirrorClient.ts'
@@ -83,10 +95,10 @@ export const ROAM_OFFICIAL_SORTS: readonly string[] = ['ranked_desc', 'plays_des
 
 const fmt = (n: number): string => String(Number(n.toFixed(2)))
 
-/** #133 漫游的官方查询路径。`q` = 官方客户端过滤语法的条件 + 单个包含 tag（同镜像的关键字规则）。 */
-export function roamOfficialPath(f: RoamFilters, rotation: number, cursor: OfficialCursor | null): string {
+/** #133 漫游的官方查询路径。`q` = 官方客户端过滤语法的条件 + 单个包含 tag（同镜像的关键字规则）。#218 `lead`：写在最前面的条件（谱师）。 */
+export function roamOfficialPath(f: RoamFilters, rotation: number, cursor: OfficialCursor | null, lead?: string): string {
   // 下限为 0 的条件不写（不缩小范围，只占 `q` 的长度）。
-  const terms: string[] = []
+  const terms: string[] = lead === undefined ? [] : [lead]
   if (f.stars[0] > 0) terms.push(`stars>=${fmt(f.stars[0])}`)
   if (f.stars[1] !== null) terms.push(`stars<=${fmt(f.stars[1])}`)
   if (f.lengthSec[0] > 0) terms.push(`length>=${fmt(f.lengthSec[0])}`)
@@ -99,6 +111,29 @@ export function roamOfficialPath(f: RoamFilters, rotation: number, cursor: Offic
   const unranked = f.category === 'pending' || f.category === 'wip' || f.category === 'graveyard'
   const sort = unranked ? base.replace(/^ranked_/, 'updated_') : base
   return officialSearchPath({ q: terms.join(' '), mode: f.mode, category: f.category, sort, cursor })
+}
+
+/** #218 按谱师捞候选：画像里的前几位。 */
+export const MAPPER_SEARCH_TOP = 3
+/** #218：每位谱师最多翻这么多页（官方每页 50 集）。 */
+export const MAPPER_SEARCH_PAGES = 2
+/** #218：探索度高于它就不按谱师捞（玩家要的是换换口味）。 */
+export const MAPPER_SEARCH_MAX_EXPLORATION = 0.6
+
+// eslint-disable-next-line no-control-regex
+const UNSAFE_CREATOR = /["\u0000-\u001f\u007f]/
+
+/** #218 官方客户端的谱师条件 `creator="<名字>"`（`FilterQueryParser.cs:113-116`；引号见 `FilterCriteria.cs:250-262`）。名字为空、带引号或控制字符时不搜（`null`）。 */
+export function creatorTerm(name: string): string | null {
+  const trimmed = name.trim()
+  if (trimmed === '' || UNSAFE_CREATOR.test(trimmed)) return null
+  return `creator="${trimmed}"`
+}
+
+/** #218 谱师页的官方查询路径：谱师条件在最前，其余同常规页的第一轮排序（rotation 0）。名字搜不了时 `null`。 */
+export function roamMapperPath(f: RoamFilters, mapper: string, cursor: OfficialCursor | null): string | null {
+  const term = creatorTerm(mapper)
+  return term === null ? null : roamOfficialPath(f, 0, cursor, term)
 }
 
 /** 用户把镜像锁成 Mino 或 osu.direct 时才算锁定。锁成 SayoBot 不算：它的搜索没有难度元数据，漫游搜索只走 Mino / osu.direct，回落成自动（下载仍按镜像设置走）。 */
@@ -214,6 +249,8 @@ export interface RoamSearcherDeps {
   setting(): BrowseSetting
   /** #133：此刻已登录 osu!（每次现读）。缺省按未登录。 */
   signedIn?(): boolean
+  /** #218：此刻画像里的常打谱师（小写，次数多的在前；每次现读）。缺省没有。 */
+  favoriteMappers?(): readonly string[]
   random(): number
   /** 缺省 50。 */
   pageSize?: number
@@ -238,6 +275,14 @@ interface MirrorCursor {
   served: number
 }
 
+/** #218 一位谱师的谱师页游标。`done`：翻够页数、官方说没有下一页、落空或失败（这一组条件下不再搜他）。 */
+interface MapperCursor {
+  readonly name: string
+  cursor: OfficialCursor | null
+  pages: number
+  done: boolean
+}
+
 export function createRoamSearcher(deps: RoamSearcherDeps): RoamSearcher {
   const pageSize = deps.pageSize ?? 50
   const cursors = new Map<MirrorId, MirrorCursor>()
@@ -245,6 +290,62 @@ export function createRoamSearcher(deps: RoamSearcherDeps): RoamSearcher {
   const officialOf = (key: string): OfficialRoamCursor => {
     if (official === null || official.key !== key) official = { key, cursor: null, exhausted: false }
     return official
+  }
+
+  // #218 谱师页：游标跟过滤条件与谱师名单绑定（换了就从头来）；`mapperNext` = 下一次谱师页从名单的哪一位开始找；`mapperTurn` = 这一次该不该给谱师页。
+  let mappers: { key: string; list: MapperCursor[] } | null = null
+  let mapperNext = 0
+  let mapperTurn = true
+
+  /** 这一次的谱师页：轮到谱师页、条件允许、名单里还有没搜完的人；否则 `null`。 */
+  const mapperFor = (filters: RoamFilters, signedIn: boolean, withOfficial: boolean): MapperCursor | null => {
+    if (!mapperTurn || !signedIn || !withOfficial || filters.source === 'local' || filters.includeTags.length > 0 || filters.exploration > MAPPER_SEARCH_MAX_EXPLORATION) return null
+    const names = (deps.favoriteMappers?.() ?? []).slice(0, MAPPER_SEARCH_TOP)
+    if (names.length === 0) return null
+    const key = `${JSON.stringify(filters)}|${JSON.stringify(names)}`
+    if (mappers === null || mappers.key !== key) {
+      mappers = { key, list: names.map((name) => ({ name, cursor: null, pages: 0, done: creatorTerm(name) === null })) }
+      mapperNext = 0
+    }
+    const list = mappers.list
+    for (let k = 0; k < list.length; k++) {
+      const m = list[(mapperNext + k) % list.length]!
+      if (m.done) continue
+      mapperNext = (mapperNext + k + 1) % list.length
+      return m
+    }
+    return null
+  }
+
+  /** #218：搜一页谱师页（只试官方）。有结果返回这一页；落空、失败返回 `null`（这一位不再搜），调用方接着搜常规页。 */
+  const searchMapper = async (filters: RoamFilters, m: MapperCursor, signal: AbortSignal | undefined): Promise<{ sets: RoamSet[]; mirror: SearchSourceId } | null> => {
+    const path = roamMapperPath(filters, m.name, m.cursor)
+    if (path === null) {
+      m.done = true
+      return null
+    }
+    try {
+      const out = await deps.searchWith<{ sets: RoamSet[]; cursor: OfficialCursor | null }>({
+        mirrors: () => ['official'],
+        urlOf: () => path,
+        parse: (_source, json) => {
+          const page = parseRoamOfficial(json)
+          return { sets: page.items, cursor: page.cursor }
+        },
+        rememberPreferred: false,
+        signal,
+      })
+      m.pages += 1
+      m.cursor = out.result.cursor
+      if (m.cursor === null || m.pages >= MAPPER_SEARCH_PAGES || out.result.sets.length === 0) m.done = true
+      return out.result.sets.length === 0 ? null : { sets: out.result.sets, mirror: 'official' }
+    } catch (error) {
+      if (signal?.aborted) throw error
+      // 回落：这一位不再搜，同一次调用接着搜常规页（补给照常）。
+      console.error(`[roam] searching the beatmaps of a frequent mapper failed; falling back to the regular rotation`, error)
+      m.done = true
+      return null
+    }
   }
 
   const cursorOf = (mirror: MirrorId, key: string): MirrorCursor => {
@@ -263,6 +364,13 @@ export function createRoamSearcher(deps: RoamSearcherDeps): RoamSearcher {
       const setting = deps.setting()
       const signedIn = deps.signedIn?.() ?? false
       const withOfficial = setting === 'official' || (setting === 'auto' && signedIn)
+      // #218：谱师页与常规页交替（见文件头）。这一次给了谱师页（不管成败），下一次就是常规页。
+      const mapper = mapperFor(filters, signedIn, withOfficial)
+      mapperTurn = mapper === null
+      if (mapper !== null) {
+        const page = await searchMapper(filters, mapper, signal)
+        if (page !== null) return page
+      }
       // #133：官方这一轮已经翻到底，不再请求（游标没有下一页，从头再要只会是同一批），给空页让池子换下一轮。
       if (withOfficial && officialOf(key).exhausted) return { sets: [], mirror: 'official' }
       type Page = { sets: RoamSet[]; cursor?: OfficialCursor | null }

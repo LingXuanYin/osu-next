@@ -16,7 +16,8 @@
 //   · 正向口味也读漫游历史：人亲手打完的局（`isHandEndedRun`）与成绩样本合在一起（同一张谱面只算一份）算口味中心 `tasteStars`（同样取 62 分位）、
 //     偏好时长、谱师频次；1 个样本就有，排序时按 `tasteWeight` = 样本数 / 5（封顶 1）渐进加权。界面上的建议星级 `suggestedStars` 仍只看成绩、仍要 5 个样本（稳定）。
 //   · 跨会话去重：历史里玩过、辅助、自动、跳过、听过的集合进 `avoidSetIds`（排序时算 spent，垫底）。
-//   · 负反馈：本模式最近 `RECENT_SKIPS` 次跳过，按新近衰减（`SKIP_DECAY`），记下谱师与星级（排序时轻扣分，`rank.ts`）。
+//   · 负反馈：本模式最近 `RECENT_SKIPS` 次跳过，按新近衰减（`SKIP_DECAY`），记下谱师（排序时轻扣分，`rank.ts`）。#218 起不再记跳过的星级：星级区间是硬筛选，
+//     跳过不该把玩家自己的水平中心扣下去（所有者：「去掉连跳对星级中心的负反馈」）。
 // #50 D2（登录后）：官方 Best 接回来（`official`，映射见 `officialSamples.ts`）。只影响推荐排序（口味中心、偏好时长、谱师、「玩过」）与建议星级；未登录时 `official` 为空，一切照旧。
 //   · 权重（`officialBudget`，#216 改）：官方样本按星级均匀抽，最多 max(⌊L / 2⌋, 100 − 2L) 个（L = 本地成绩样本数，100 = Best 一次拉的条数）。
 //     本地 0 / 10 / 50 / 200 条时官方各取 100 / 80 / 25 / 100 个。本地少时官方 Best 整份用上（以前本地 0 条时只取 5 条，100 条 Best 丢了 95 条，
@@ -54,8 +55,6 @@ export interface RoamProfile {
   readonly avoidSetIds: ReadonlySet<number>
   /** #120：最近跳过的谱师（小写）→ 按新近衰减的次数。 */
   readonly skipMappers: ReadonlyMap<string, number>
-  /** #120：最近跳过的星级与各自的新近权重（新的在前）。 */
-  readonly skipStars: readonly { readonly stars: number; readonly weight: number }[]
   /** #50 D2：进了画像的官方 Best 样本数（按权重抽过之后）；没登录或没有数据为 0。 */
   readonly officialSampleCount: number
 }
@@ -76,7 +75,6 @@ export const EMPTY_PROFILE: RoamProfile = {
   tasteWeight: 1,
   avoidSetIds: new Set<number>(),
   skipMappers: new Map<string, number>(),
-  skipStars: [],
   officialSampleCount: 0,
 }
 
@@ -200,11 +198,9 @@ export function buildProfile(
   for (const e of history) if (SPENT_OUTCOMES.has(e.outcome)) avoidSetIds.add(e.setId)
   const recentSkips = history.filter((e) => e.outcome === 'skipped' && e.mode === mode).sort((a, b) => b.at - a.at).slice(0, RECENT_SKIPS)
   const skipMappers = new Map<string, number>()
-  const skipStars = recentSkips.map((e, i) => {
-    const weight = SKIP_DECAY ** i
+  recentSkips.forEach((e, i) => {
     const creator = (e.creator ?? '').toLowerCase()
-    if (creator !== '') skipMappers.set(creator, (skipMappers.get(creator) ?? 0) + weight)
-    return { stars: e.stars, weight }
+    if (creator !== '') skipMappers.set(creator, (skipMappers.get(creator) ?? 0) + SKIP_DECAY ** i)
   })
 
   return {
@@ -217,7 +213,6 @@ export function buildProfile(
     tasteWeight: Math.min(1, tasteSorted.length / MIN_PROFILE_SAMPLES),
     avoidSetIds,
     skipMappers,
-    skipStars,
     officialSampleCount: picked.length,
   }
 }

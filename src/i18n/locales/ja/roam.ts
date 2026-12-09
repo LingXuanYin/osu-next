@@ -8,6 +8,7 @@ export default {
   'roam.retry': '再試行',
   'roam.card.play': 'プレイ',
   'roam.card.skip': 'スキップ',
+  'roam.reason.length': 'いつもの曲の長さに近い',
   'roam.tab.basic': '基本',
   'roam.tab.history': '履歴',
   'roam.next.ready': '次のロームマップ',

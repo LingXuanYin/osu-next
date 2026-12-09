@@ -205,7 +205,7 @@
   const card = $derived(stage.current)
   const nextCard = $derived(stage.next)
 
-  // ---- 过滤条件（调谐抽屉）：改动立即写进设置，之后补进来的卡用新条件；已上屏的卡不撤（只加不换） ----------------------------------
+  // ---- 过滤条件（调谐抽屉）：改动立即写进设置；#218 起接下来的几张随即按新条件重排（在播的、开局的、开局时预下载的不动，`session.retune`） ----------
   let filters = $state<RoamFilters>(currentRoamFilters())
   let suggestion = $state<readonly [number, number] | null>(null)
   /** #50 D2：建议里用上的官方 Best 条数（调谐抽屉那行说明只在登录且 > 0 时出现）。 */
@@ -221,7 +221,7 @@
     const before = filters
     writeFilters(sanitizeRoamFilters({ ...filters, ...patch }))
     if (before.mode !== filters.mode) {
-      // 换了模式：别的模式的卡立即撤下、马上补（模式是漫游台的「频道」；其余条件只对之后补进来的卡生效）。
+      // 换了模式：别的模式的卡立即撤下、马上补（模式是漫游台的「频道」）。
       appRoam().session.retainMode()
       void refreshSuggestion().then(() => fill())
       return
@@ -232,8 +232,9 @@
     if (refillTimer !== null) clearTimeout(refillTimer)
     refillTimer = setTimeout(() => {
       refillTimer = null
-      appRoam().session.topUp()
-      if (appRoam().session.list().length < filters.listSize) void fill()
+      // #218：接下来的几张立即按新条件重排（只钉在播的、开局的、开局时预下载的），池重新翻，再补（正在补的那一轮之后再补一轮）。
+      appRoam().session.retune()
+      void fill(true)
     }, 600)
   }
 
@@ -554,6 +555,8 @@
         return t(RoamStrings.reasonStars)
       case 'mapper':
         return t(RoamStrings.reasonMapper)
+      case 'length':
+        return t(RoamStrings.reasonLength)
       case 'tags':
         return t(RoamStrings.reasonTags)
       case 'explore':
