@@ -24,11 +24,7 @@ osu!next is an independent, unofficial open-source project and is **not** affili
 
 - Optional beatmap listing and downloads rely on independent third-party community mirrors (`catboy.best`, `osu.direct`, `api.sayobot.cn`, `dl.sayobot.cn`) and official osu! asset hosts (`assets.ppy.sh`, `b.ppy.sh`). Availability and content of third-party hosts are outside our control.
 
-## 4. Revenue Transparency · 收益透明承诺
-
-- osu!next is free to play. If any official channel generates net revenue (after mandatory platform fees and statutory taxes), 100% of net proceeds will be publicly disclosed and directed to supporting osu! official (ppy Pty Ltd) per our [LICENSE](https://github.com/LingXuanYin/osu-next/blob/master/LICENSE) and [ROADMAP](https://github.com/LingXuanYin/osu-next/blob/master/ROADMAP.md).
-
-## 5. Contact · 联系方式
+## 4. Contact · 联系方式
 
 - Issues / Reports: https://github.com/LingXuanYin/osu-next/issues
 - Author on X: https://x.com/YGNC232031/status/2127267299203960899
