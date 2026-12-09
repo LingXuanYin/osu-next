@@ -208,6 +208,18 @@ test('#216 Best：登录浮层的「刷新」完成后通知订阅方（漫游�
   assert.equal(heard, 1)
 })
 
+test('#217 Best：首次拉失败、存储里也没有这个模式时，「刷新」之后自动拉不再被本会话的失败记录拦住', async () => {
+  let fail = true
+  const t = setup({ 'users/7/scores/best': () => { if (fail) throw new AccountApiError(503); return [bestNoUser(1)] } })
+  assert.deepEqual(await t.api.bestScores('osu'), { ok: false, reason: 'unavailable' })
+  assert.deepEqual(await t.store.keys(), [], '前提：存储里没有这个模式，「刷新」不会替它重拉')
+  fail = false
+  await t.api.refresh()
+  const res = await t.api.bestScores('osu')
+  assert.deepEqual(res.ok && res.value.scores.map((s) => s.id), [1])
+  assert.equal(t.calls.length, 2)
+})
+
 test('谱面榜：请求路径（type=global、mode、mods[]）；3 分钟内存缓存，key = 谱面 + 模式 + mods', async () => {
   const t = setup({ 'beatmaps/75/scores': { scores: [score(1)], score_count: 1, user_score: null } })
   const r = await t.api.beatmapScores({ beatmapId: 75, mode: 'osu', mods: null })

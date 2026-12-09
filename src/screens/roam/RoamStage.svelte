@@ -182,7 +182,11 @@
       session.retainMode()
     }
     // #216：台上的卡是按另一位主人的画像挑的（游客时期的快照、上次离开后在主菜单登录 / 退出了）：先按此刻的画像换掉。
-    if (session.profileOutdated()) await syncProfile()
+    // #217：在播的 `list[0]` 只在它就是此刻点唱机还在放的那首（#199 离开漫游时接着放的）时留着；刷新页面后摆回的、或那首已经停了 / 换了，不合新画像也撤。
+    if (session.profileOutdated()) {
+      const onAir = session.list()[0]
+      await syncProfile(false, onAir !== undefined && (await stillSounding(onAir.set.setId)))
+    }
     if (lastWater === null || lastWater === 'failed' || session.list().length < currentRoamFilters().listSize) void fill()
   }
 
@@ -246,12 +250,25 @@
    * #216：画像的主人换了（登录、启动时恢复登录、退出、来源在仅本地与在线之间切换）或登录浮层点了刷新（`force`）：
    * 先重算建议星级（自动星级开着就写进过滤条件），再让会话重读画像、撤掉不合的旧卡、池重新翻，最后补满（正在补的那一轮之后再补一轮）。
    */
-  async function syncProfile(force = false): Promise<void> {
+  async function syncProfile(force = false, keepOnAir = true): Promise<void> {
     attachSession()
     if (!force && !appRoam().session.profileOutdated()) return
     await refreshSuggestion()
-    await appRoam().session.reprofile()
+    await appRoam().session.reprofile({ keepOnAir })
     void fill(true)
+  }
+
+  /**
+   * #217：进漫游台这一刻（电台接手之前）点唱机在放什么。读的是 #199 的接续状态：`jukebox.currentTrack` 与 `jukebox.sounding()`——
+   * 离开漫游时还在响的电台曲目留在点唱机里接着放（`exitRadio` 的 `keepSounding`），id 是 `radioTrackId(在线集合号)`；库里也有这一集时认回库队列，
+   * id 是库里那一集的 id。电台回来时按同样两个 id 接过去（`jukebox.adoptRadio`）。挂载时读一次：之后电台对台会把当前曲目换成台上的卡。
+   */
+  const heardAtMount = { trackId: jukebox.currentTrack?.id ?? null, sounding: jukebox.sounding() }
+  /** #217：这张卡（在线集合号）就是进漫游台时点唱机还在放的那首。 */
+  async function stillSounding(onlineSetId: number): Promise<boolean> {
+    if (!heardAtMount.sounding || heardAtMount.trackId === null) return false
+    if (heardAtMount.trackId === radioTrackId(onlineSetId)) return true
+    return heardAtMount.trackId === (await setIdForOnline(onlineSetId))
   }
 
   const starRow = $derived(starRowOf(filters, suggestion))

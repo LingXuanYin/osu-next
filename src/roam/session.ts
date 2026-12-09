@@ -105,8 +105,9 @@ export interface RoamSession {
   /** #216：台上的卡是按另一位主人的画像挑的（登录、退出、来源换档之后，或摆回了游客时期的快照）。 */
   profileOutdated(): boolean
   /** #216：重读画像（调用方先把自动星级写进过滤条件）、池重新翻；台上不合新条件、新画像的卡撤下（在播的 `list[0]`、开局的、预下载的不动），
-   *  按新画像重排，再用池里已有的补。不向池要水，调用方随后 `fill()`。 */
-  reprofile(): Promise<void>
+   *  按新画像重排，再用池里已有的补。不向池要水，调用方随后 `fill()`。
+   *  #217 `keepOnAir: false`：`list[0]` 此刻并没有在响（刷新页面后摆回的旧快照，或那首已经停了、换了），它不合新画像也撤；缺省 `true`。 */
+  reprofile(options?: { readonly keepOnAir?: boolean }): Promise<void>
   /** ▶：不可用（库里、缓存里都没有）就先下载（来源 roam），好了再 present `{ beatmapId, start: true }`。 */
   play(beatmapId: number): Promise<PlayResult>
   skip(beatmapId: number): Promise<void>
@@ -490,7 +491,8 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
 
     profileOutdated: () => listOwner !== ownerNow(),
 
-    async reprofile() {
+    async reprofile(options = {}) {
+      const keepOnAir = options.keepOnAir !== false
       const owner = ownerNow()
       const my = ++tasteToken
       let next: RoamProfile
@@ -510,7 +512,7 @@ export function createRoamSession(deps: RoamSessionDeps): RoamSession {
       const spentNow = (c: RoamCard): boolean => profile.avoidSetIds.has(c.set.setId) || (c.diff.md5 !== '' && profile.playedMd5.has(c.diff.md5))
       const fits = (c: RoamCard): boolean =>
         eligible(c.set, c.diff, f, { relaxIncludeTags: c.relaxed }) && deps.sourceAllows?.(c) !== false && (c.tier === 'spent' || !spentNow(c))
-      const held = (c: RoamCard, i: number): boolean => i === 0 || (playing !== null && sameCard(playing, c)) || (target !== null && sameCard(target, c))
+      const held = (c: RoamCard, i: number): boolean => (keepOnAir && i === 0) || (playing !== null && sameCard(playing, c)) || (target !== null && sameCard(target, c))
       list = list.filter((c, i) => held(c, i) || fits(c))
       rerank()
       refill(false)

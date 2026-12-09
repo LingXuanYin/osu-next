@@ -180,6 +180,8 @@ export class OsuApi {
     const prefix = `${BEST_PREFIX}${userId}:`
     const modes = (await this.#deps.store.keys()).filter((k) => k.startsWith(prefix)).map((k) => k.slice(prefix.length) as ApiRuleset)
     this.#board.clear()
+    // #217：本会话里自动拉失败过的模式也解禁：存储里没有它时这里不会替它重拉，刷新之后消费方（漫游重读画像）的自动拉要能发出去。
+    this.#bestFailed.clear()
     await Promise.all(modes.map((mode) => this.bestScores(mode, { force: true })))
     for (const listener of [...this.#refreshed]) listener()
   }

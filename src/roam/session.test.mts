@@ -859,3 +859,15 @@ test('#216 快照记着主人：游客时期的快照（含旧版没有主人的
   await again.session.restore()
   assert.equal(again.session.profileOutdated(), false)
 })
+
+test('#217 reprofile({ keepOnAir: false })：在播的 list[0] 不在响（刷新后摆回的旧快照）时它也按新画像撤换', async () => {
+  let owner = 'offline'
+  const { w, session } = world({ listSize: 3, profileOwner: () => owner })
+  await session.fill()
+  assert.deepEqual(ids(session), [1, 2, 3])
+  owner = 'osu:7'
+  w.filters = { ...w.filters, stars: [5.5, 6.5] }
+  w.sets.push(mk(7, 6), mk(8, 6), mk(9, 6))
+  await session.reprofile({ keepOnAir: false })
+  assert.deepEqual(ids(session), [7, 8, 9])
+})
