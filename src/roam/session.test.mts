@@ -28,6 +28,10 @@ function world(over: {
   profile?: 'empty' | 'history'
   keepInPlace?: (setId: number) => boolean
   sourceAllows?: (card: import('./types.ts').RoamCard) => boolean
+  /** #216：画像的主人（缺省不传，会话按 offline 算）。 */
+  profileOwner?: () => string
+  /** #216：换掉画像的读法（缺省见 `profile`）。 */
+  loadProfile?: () => Promise<RoamProfile>
 } = {}) {
   const clock = fakeClock()
   const w = {
@@ -42,6 +46,7 @@ function world(over: {
     cancels: [] as number[],
     advances: [] as [number, string][],
     profileLoads: 0,
+    rearms: 0,
     presents: [] as [string, { beatmapId: number; md5: string; start: true }][],
     views: new Map<number, RoamDownloadView>(),
     inflight: new Map<number, { promise: Promise<void>; settle: (how?: 'cancel') => void }>(),
@@ -92,9 +97,11 @@ function world(over: {
         w.grow?.()
         return w.status
       },
+      rearm: () => void (w.rearms += 1),
     },
     loadProfile: async (): Promise<RoamProfile> => {
       w.profileLoads += 1
+      if (over.loadProfile) return over.loadProfile()
       return over.profile === 'history' ? buildProfile([], [], 'osu', null, await createRoamHistory(w.history).list()) : EMPTY_PROFILE
     },
     filters: () => w.filters,
@@ -106,6 +113,7 @@ function world(over: {
     ...(over.mayPrefetch ? { mayPrefetch: over.mayPrefetch } : {}),
     ...(over.keepInPlace ? { keepInPlace: over.keepInPlace } : {}),
     ...(over.sourceAllows ? { sourceAllows: over.sourceAllows } : {}),
+    ...(over.profileOwner ? { profileOwner: over.profileOwner } : {}),
     present: (id, o) => void w.presents.push([id, o]),
     snapshots: w.snapshots,
     history: createRoamHistory(w.history),
@@ -775,4 +783,79 @@ test('#160 S3 结算交接 `untracked`（街机局）：卡照样离开流、在
   w.presents.length = 0
   assert.equal(await session.next(), 'started')
   assert.notEqual(w.presents[0]![1].beatmapId, 10, 'Next 不回到这一张')
+})
+
+// ---- #216：登录、恢复登录、来源切回在线、登录浮层刷新之后，会话重读画像、撤掉台上按旧画像挑的卡 ----
+
+test('#216 画像的主人换了（登录）：profileOutdated 变真；reprofile 重读画像、池重新翻、撤掉不合新星级的旧卡（在播的 list[0] 不动），再从池补；快照记下新主人', async () => {
+  let owner = 'offline'
+  const snapshots = memoryKv<RoamSessionSnapshot>()
+  const { w, session } = world({ listSize: 4, snapshots, profileOwner: () => owner })
+  await session.fill()
+  assert.deepEqual(ids(session), [1, 2, 3, 4])
+  assert.equal(session.profileOutdated(), false)
+  owner = 'osu:7'
+  assert.equal(session.profileOutdated(), true)
+  // 登录后的建议星级（自动星级）换成 5.5–6.5；池里新翻到的候选是 6★。
+  w.filters = { ...w.filters, stars: [5.5, 6.5] }
+  w.sets.push(mk(7, 6), mk(8, 6), mk(9, 6))
+  const loads = w.profileLoads
+  await session.reprofile()
+  assert.equal(w.profileLoads, loads + 1, '重读了画像')
+  assert.equal(w.rearms, 1, '池清掉放弃冷却、按新条件从头翻')
+  assert.deepEqual(ids(session), [1, 7, 8, 9])
+  assert.equal(session.profileOutdated(), false)
+  await tick()
+  assert.equal(snapshots.map.get('current')?.profileOwner, 'osu:7')
+})
+
+test('#216 reprofile：星级没变时，新画像里「玩过」的卡（官方 Best 里的谱面）撤下，其余旧卡留着', async () => {
+  let owner = 'offline'
+  let profile: RoamProfile = EMPTY_PROFILE
+  const { session } = world({ listSize: 3, profileOwner: () => owner, loadProfile: async () => profile })
+  await session.fill()
+  assert.deepEqual(ids(session), [1, 2, 3])
+  owner = 'osu:7'
+  profile = { ...EMPTY_PROFILE, playedMd5: new Set(['md5-20']) }
+  await session.reprofile()
+  assert.deepEqual(ids(session), [1, 3, 4])
+})
+
+test('#216 reprofile：已经开局（在下载、在跑）的那张不动，哪怕它不合新条件', async () => {
+  let owner = 'offline'
+  const { w, session } = world({ listSize: 3, hold: true, profileOwner: () => owner })
+  await session.fill()
+  void session.play(20)
+  await tick()
+  assert.equal(session.playing()?.set.setId, 2)
+  owner = 'osu:7'
+  w.filters = { ...w.filters, stars: [5.5, 6.5] }
+  w.sets.push(mk(7, 6), mk(8, 6))
+  await session.reprofile()
+  assert.deepEqual(ids(session), [1, 2, 7])
+  assert.deepEqual(w.cancels, [], '在跑的那一局的下载不取消')
+})
+
+test('#216 快照记着主人：游客时期的快照（含旧版没有主人的）在登录后恢复出来算过期；同一位主人的快照不算', async () => {
+  const snapshots = memoryKv<RoamSessionSnapshot>()
+  const guest = world({ snapshots })
+  await guest.session.fill()
+  await tick()
+  assert.equal(snapshots.map.get('current')?.profileOwner, 'offline')
+  const signedIn = world({ snapshots, profileOwner: () => 'osu:7' })
+  assert.equal(signedIn.session.profileOutdated(), false, '还没摆回快照：空列表不算过期')
+  await signedIn.session.restore()
+  assert.deepEqual(ids(signedIn.session), [1, 2, 3])
+  assert.equal(signedIn.session.profileOutdated(), true)
+  const legacy = { ...snapshots.map.get('current')! }
+  delete (legacy as { profileOwner?: string }).profileOwner
+  snapshots.map.set('current', legacy)
+  const fromLegacy = world({ snapshots, profileOwner: () => 'osu:7' })
+  await fromLegacy.session.restore()
+  assert.equal(fromLegacy.session.profileOutdated(), true, '修复前的快照没有主人，按游客算')
+  await signedIn.session.reprofile()
+  await tick()
+  const again = world({ snapshots, profileOwner: () => 'osu:7' })
+  await again.session.restore()
+  assert.equal(again.session.profileOutdated(), false)
 })

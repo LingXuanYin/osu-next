@@ -17,6 +17,7 @@
   import { t, metadataText } from '../../i18n/index.ts'
   import { RoamStrings } from '../../i18n/strings/roam.ts'
   import { osuAccount } from '../../online/appAccount.ts'
+  import { osuApi } from '../../online/appOsuApi.ts'
   import { ListingStrings } from '../../i18n/strings/listing.ts'
   import { hoverClickSounds } from '../../audio/ui/uiSoundActions.ts'
   import { uiSounds } from '../../audio/ui/uiSounds.ts'
@@ -146,8 +147,14 @@
     return true
   }
 
-  async function fill(): Promise<void> {
-    if (filling) return
+  /** #216：正在补的那一轮开始之后条件又变了（画像重读过）：这一轮完了再补一轮，按新条件翻。 */
+  let fillAgain = false
+  /** `again`：正在补时不丢掉这次请求，排到这一轮之后。 */
+  async function fill(again = false): Promise<void> {
+    if (filling) {
+      if (again) fillAgain = true
+      return
+    }
     attachSession()
     filling = true
     try {
@@ -159,6 +166,10 @@
       lastWater = 'failed'
     } finally {
       filling = false
+      if (fillAgain) {
+        fillAgain = false
+        void fill()
+      }
     }
   }
 
@@ -170,6 +181,8 @@
       // 快照可能是别的模式的（上次离开后在工具栏换了模式）：摆回来之后同样撤掉别的模式的卡。
       session.retainMode()
     }
+    // #216：台上的卡是按另一位主人的画像挑的（游客时期的快照、上次离开后在主菜单登录 / 退出了）：先按此刻的画像换掉。
+    if (session.profileOutdated()) await syncProfile()
     if (lastWater === null || lastWater === 'failed' || session.list().length < currentRoamFilters().listSize) void fill()
   }
 
@@ -210,6 +223,8 @@
       return
     }
     if (before.maniaKeys !== filters.maniaKeys || before.autoStars !== filters.autoStars) void refreshSuggestion()
+    // #216：来源在仅本地与在线 / 混合之间换档：已登录时画像的主人跟着换（仅本地不读官方 Best），重读画像。
+    if (before.source !== filters.source) void syncProfile()
     if (refillTimer !== null) clearTimeout(refillTimer)
     refillTimer = setTimeout(() => {
       refillTimer = null
@@ -227,17 +242,31 @@
     if (patch !== null) writeFilters(sanitizeRoamFilters({ ...filters, stars: patch }))
   }
 
+  /**
+   * #216：画像的主人换了（登录、启动时恢复登录、退出、来源在仅本地与在线之间切换）或登录浮层点了刷新（`force`）：
+   * 先重算建议星级（自动星级开着就写进过滤条件），再让会话重读画像、撤掉不合的旧卡、池重新翻，最后补满（正在补的那一轮之后再补一轮）。
+   */
+  async function syncProfile(force = false): Promise<void> {
+    attachSession()
+    if (!force && !appRoam().session.profileOutdated()) return
+    await refreshSuggestion()
+    await appRoam().session.reprofile()
+    void fill(true)
+  }
+
   const starRow = $derived(starRowOf(filters, suggestion))
   const officialNote = $derived($osuAccount.phase === 'signedIn' && officialSamples > 0 ? t(RoamStrings.officialNote, { count: officialSamples }) : null)
 
   // #50 D2：在漫游台上登录 / 退出（或登录在进漫游台之后才恢复好）：重算一次建议，画像吃上（或丢掉）官方 Best。
-  let lastAccountPhase = $osuAccount.phase
+  // #216：不止重算建议：会话重读画像、撤掉登录前按游客画像挑的卡、按新条件重新翻池（`syncProfile`）。
+  // 看的是「已登录的是谁」而不只是阶段：没有缓存的资料时，阶段先到 signedIn、用户 id 晚一步才到（`osuAccount.ts` 的 `#restore`）。
+  let lastAccountId: number | null = $osuAccount.phase === 'signedIn' ? ($osuAccount.user?.id ?? null) : null
   $effect(() => {
-    const phase = $osuAccount.phase
+    const id = $osuAccount.phase === 'signedIn' ? ($osuAccount.user?.id ?? null) : null
     untrack(() => {
-      const was = lastAccountPhase
-      lastAccountPhase = phase
-      if (was !== phase && (phase === 'signedIn' || was === 'signedIn')) void refreshSuggestion()
+      if (id === lastAccountId) return
+      lastAccountId = id
+      void syncProfile()
     })
   })
   const tuning = $derived(tuningSummaryOf(filters))
@@ -758,6 +787,8 @@
     void roamCache.load().then(readCache)
     const offCache = roamCache.subscribe(readCache)
     const offReset = subscribeRoamReset(onRoamReset)
+    // #216：登录浮层的「刷新」重拉了官方 Best：重读画像。
+    const offBestRefreshed = osuApi.subscribeRefreshed(() => void syncProfile(true))
     const offTrip = subscribeRoamTrip(() => {
       trip = tripSummaryOf(currentTripAccuracies())
       position = currentTripPosition()
@@ -776,6 +807,7 @@
       offLocal()
       offCache()
       offReset()
+      offBestRefreshed()
       offTrip()
       if (refillTimer !== null) clearTimeout(refillTimer)
       unsubscribeSession?.()

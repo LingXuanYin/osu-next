@@ -18,8 +18,10 @@
 //   · 跨会话去重：历史里玩过、辅助、自动、跳过、听过的集合进 `avoidSetIds`（排序时算 spent，垫底）。
 //   · 负反馈：本模式最近 `RECENT_SKIPS` 次跳过，按新近衰减（`SKIP_DECAY`），记下谱师与星级（排序时轻扣分，`rank.ts`）。
 // #50 D2（登录后）：官方 Best 接回来（`official`，映射见 `officialSamples.ts`）。只影响推荐排序（口味中心、偏好时长、谱师、「玩过」）与建议星级；未登录时 `official` 为空，一切照旧。
-//   · 权重（`officialBudget`）：官方样本按星级均匀抽，最多 max(`MIN_PROFILE_SAMPLES`, ⌊本地成绩样本 / 2⌋) 个。本地没有成绩时 5 个官方样本就能出建议；
-//     本地成绩样本 ≥ 10 时官方最多占星级样本的 1/3，62 分位落在本地那一段，本地真打的样本不被 100 条 Best 淹没。
+//   · 权重（`officialBudget`，#216 改）：官方样本按星级均匀抽，最多 max(⌊L / 2⌋, 100 − 2L) 个（L = 本地成绩样本数，100 = Best 一次拉的条数）。
+//     本地 0 / 10 / 50 / 200 条时官方各取 100 / 80 / 25 / 100 个。本地少时官方 Best 整份用上（以前本地 0 条时只取 5 条，100 条 Best 丢了 95 条，
+//     谱师、偏好时长、建议星级都只看 5 条）；L ≥ 40 起官方最多占星级样本的 1/3，62 分位落在本地那一段，本地真打的样本不被 100 条 Best 淹没。
+//     两段在 L = 40 处相接（都是 20），官方占比随本地增多单调下降：0 条 100%、10 条 89%、20 条 75%、40 条起 1/3。
 //   · 建议星级（「按我的成绩匹配星级」）也读官方：本地成绩不到 5 个的新访客，登录后就有一个按自己真实水平的建议区间；本地成绩多了以后由上面的上限保证仍以本地为主。
 //   · 同一张谱面（md5 相同）本地与官方各有一笔时只算本地的；官方 Best 的 md5 全部算「玩过」（上游同样不再推荐 Best 里的图）。
 
@@ -78,9 +80,12 @@ export const EMPTY_PROFILE: RoamProfile = {
   officialSampleCount: 0,
 }
 
-/** #50 D2：官方样本最多抽这么多个（本地成绩样本数 `localCount`）。 */
+/** #216：官方样本的满额：Best 一次拉的条数（`src/online/osuApi.ts` 的 `BEST_LIMIT`，单测核对两者相等）。 */
+export const OFFICIAL_FULL_BUDGET = 100
+
+/** #50 D2 / #216：官方样本最多抽这么多个（本地成绩样本数 `localCount`）：本地少时整份 Best，本地多时最多本地的一半（公式与取值见文件头）。 */
 export function officialBudget(localCount: number): number {
-  return Math.max(MIN_PROFILE_SAMPLES, Math.floor(localCount / 2))
+  return Math.max(Math.floor(localCount / 2), OFFICIAL_FULL_BUDGET - 2 * localCount)
 }
 
 /** 按星级排好之后均匀抽 `k` 个（含两端）；不到 `k` 个全要。 */

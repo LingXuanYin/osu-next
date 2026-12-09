@@ -2,7 +2,7 @@
 // （`osu.Game/Online/API/Requests/Responses/SoloScoreInfo.cs`、`APIScoresCollection.cs`、`APIScoreWithPosition.cs`、`APIBeatmap.cs`、`APIBeatmapSet.cs`、`APIUser.cs`）。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { apiRulesetOf, parseScoreList, parseScoresCollection, parseSoloScore, type OnlineScore } from './osuScores.ts'
+import { apiRulesetOf, parseBestList, parseScoreList, parseScoresCollection, parseSoloScore, type OnlineScore } from './osuScores.ts'
 import { ScoreRank } from '../scoring/rank.ts'
 import { storedStatisticsOf } from '../scores/storedStatistics.ts'
 import { HitResult } from '../scoring/hitResult.ts'
@@ -97,6 +97,43 @@ test('parseScoresCollection：scores + user_score（带 position）+ score_count
 test('parseScoreList：users/{id}/scores/best 的数组；不是数组 → null', () => {
   assert.deepEqual(parseScoreList([soloScore(), 3, soloScore({ id: 4003 })])!.map((s) => s.id), [4001, 4003])
   assert.equal(parseScoreList({ scores: [] }), null)
+})
+
+// #216：`users/{id}/scores/best` 的条目不带嵌套的 `user`（`SoloScoreInfo.cs:98-99`，`APIUser? User` 可空）。只读画像要的字段：
+// `passed`、`rank`、`ruleset_id` 与 `beatmap`（`id`、`checksum`、`mode_int`、`difficulty_rating`、`total_length`、`cs`）、`beatmapset.creator`。
+const bestItem = (over: Record<string, unknown> = {}): Record<string, unknown> => {
+  const raw = soloScore()
+  delete raw.user
+  return { ...raw, ...over }
+}
+
+test('#216 parseBestList：条目没有 user（或 user 为 null）照样读出画像要的字段', () => {
+  const list = parseBestList([bestItem(), bestItem({ id: 4002, user: null, beatmap: { id: 76, checksum: 'c'.repeat(32), mode_int: 3, difficulty_rating: 4.1, total_length: 95, cs: 7 } })])!
+  assert.equal(list.length, 2)
+  assert.deepEqual(list[0], {
+    id: 4001,
+    passed: true,
+    rank: ScoreRank.S,
+    rulesetId: 0,
+    beatmap: { id: 75, checksum: 'a'.repeat(32), modeInt: 0, stars: 5.43, totalLengthSec: 123, cs: 4, creator: 'MapperA' },
+  })
+  assert.equal(list[1]!.beatmap.modeInt, 3)
+  assert.equal(list[1]!.beatmap.cs, 7)
+})
+
+test('#216 parseBestList：画像不读的字段（id、总分、准确率、连击）缺了不丢整条；评级不认识记 null；没有谱面的条目丢掉', () => {
+  const list = parseBestList([bestItem({ id: null, total_score: undefined, accuracy: undefined, max_combo: undefined, rank: 'SS' }), bestItem({ beatmap: null })])!
+  assert.equal(list.length, 1)
+  assert.equal(list[0]!.id, null)
+  assert.equal(list[0]!.rank, null)
+  assert.equal(list[0]!.beatmap.id, 75)
+})
+
+test('#216 parseBestList：空数组是合法的空结果；非空数组一条都读不出来算解析失败（null，不能当成空结果缓存）；不是数组 → null', () => {
+  assert.deepEqual(parseBestList([]), [])
+  assert.equal(parseBestList([{ bogus: true }, 3, bestItem({ beatmap: undefined })]), null)
+  assert.equal(parseBestList({ scores: [] }), null)
+  assert.equal(parseBestList(null), null)
 })
 
 test('apiRulesetOf：本仓模式名 → 官方 API 模式名（catch → fruits）', () => {
