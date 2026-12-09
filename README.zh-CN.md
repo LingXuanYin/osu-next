@@ -189,7 +189,7 @@ src/
 欢迎提交 Issue、Parity 差异报告与 Pull Request！动手前请阅读：
 
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) —— 开发环境、Parity 协作流程、硬性版权/许可证边界与[分支约定](CONTRIBUTING.md#branches)
-- [`ROADMAP.md`](ROADMAP.md) —— 社区路线图（海内外平台规划、移动端适配与玩法、生成式曲/谱/演出玩法、官方功能追赶，以及「所有收益公开并全额支持 osu! 官方 ppy」承诺）
+- [`ROADMAP.md`](ROADMAP.md) —— 社区路线图（海内外平台规划、移动端适配与玩法、生成式曲/谱/演出玩法、官方功能追赶）
 - [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) —— 社区行为准则
 - [`SECURITY.md`](SECURITY.md) —— 安全模型与漏洞私密报告方式
 
@@ -205,7 +205,7 @@ src/
   - 上游 osu! 仓库：<https://github.com/ppy/osu>
   - 上游 osu! 官网：<https://osu.ppy.sh/>
   - 若包含或部署漫游推荐流功能（`src/roam/`），亦须同步原样保留上游仓库链接：<https://github.com/lEttEr93/OsuRoam>（MIT）。
-- **非商业；上架收益全额支持 ppy**：未经 LingXuanYin 事先书面明确许可，禁止用于广告变现、付费墙、收费托管等商业用途。上架第三方应用商店或小游戏/小程序平台须公示由此产生的全部收益，扣除税费、平台抽成与支付手续费后 100% 用于支持 ppy。
+- **非商业与禁止第三方商店上架**：未经 LingXuanYin 事先书面明确许可，禁止用于广告变现、付费墙、收费托管等商业用途，亦禁止打包上架任何第三方应用商店或小游戏/小程序平台。
 - 核心逻辑与算法移植自 [ppy/osu](https://github.com/ppy/osu)（MIT）、[ppy/osu-framework](https://github.com/ppy/osu-framework)（MIT）、[dotnet/runtime](https://github.com/dotnet/runtime)（MIT）与 [lEttEr93/OsuRoam](https://github.com/lEttEr93/OsuRoam)（MIT）。
 - 完整的上游版权声明、打包依赖许可证、字体许可（SIL OFL 1.1）与图标署名（CC BY 4.0）均详见 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md)。
 - **素材版权边界**：官方 `osu-resources` 并非 MIT 授权，本项目**永不使用**。内置默认皮肤贴图均由运行期纯 ASCII SVG 生成，默认打击音均为手写合成的 16-bit PCM WAV。
