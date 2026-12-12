@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Redirecting to osu!next</title>
+    <meta http-equiv="refresh" content="0; url=https://osu-next.anti-entropy.link/" />
+    <link rel="canonical" href="https://osu-next.anti-entropy.link/" />
+    <script>
+      (function () {
+        var target = 'https://osu-next.anti-entropy.link/' + location.search + location.hash;
+        if ('serviceWorker' in navigator) {
+          navigator.serviceWorker.getRegistrations().then(function (regs) {
+            regs.forEach(function (r) { r.unregister(); });
+          }).catch(function () {});
+        }
+        location.replace(target);
+      })();
+    </script>
+  </head>
+  <body>
+    <p>Redirecting to <a href="https://osu-next.anti-entropy.link/">osu-next.anti-entropy.link</a>…</p>
+  </body>
+</html>

@@ -1,4 +1,0 @@
-User-agent: *
-Allow: /
-
-Sitemap: https://osu-next.anti-entropy.link/sitemap.xml

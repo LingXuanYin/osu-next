@@ -1,199 +1,24 @@
 <!doctype html>
 <html lang="en">
   <head>
-    <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/osu-next/favicon.svg" />
-    <!-- #159：`viewport-fit=cover` 让页面铺到刘海与底部横条下面，安全区由 `src/app.css` 的 `--safe-*` 变量让出（桌面上全为 0）。 -->
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <!-- #159：PWA 清单与主屏图标（清单与 service worker 见 `src/platform/serviceWorker.ts`）。 -->
-    <link rel="manifest" href="/osu-next/manifest.webmanifest" />
-    <link rel="apple-touch-icon" href="/osu-next/apple-touch-icon.png" />
-    <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <title>osu!next</title>
-    <meta name="application-name" content="osu!next" />
-    <meta
-      name="description"
-      content="osu!next is an unofficial, pure client-side browser port of osu!lazer (MIT) — all 4 rulesets (standard, taiko, catch, mania), 35+ mods, .osz/.osk/.osr import, and zero backend."
-    />
-    <meta
-      name="keywords"
-      content="osu!next, suwebo, osu, osu!lazer, osu web, browser rhythm game, osu!standard, osu!taiko, osu!catch, osu!mania, open source rhythm game"
-    />
-    <meta name="theme-color" content="#ff66ab" />
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Redirecting to osu!next</title>
+    <meta http-equiv="refresh" content="0; url=https://osu-next.anti-entropy.link/" />
     <link rel="canonical" href="https://osu-next.anti-entropy.link/" />
-
-    <!-- Open Graph -->
-    <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="osu!next" />
-    <meta property="og:title" content="osu!next — Unofficial osu!lazer in Your Browser" />
-    <meta
-      property="og:description"
-      content="Play an unofficial, pure client-side browser port of osu!lazer — all 4 rulesets, 35+ mods, drag-and-drop .osz/.osk/.osr, zero backend."
-    />
-    <meta property="og:url" content="https://osu-next.anti-entropy.link/" />
-    <meta property="og:image" content="https://osu-next.anti-entropy.link/og-image.png" />
-    <meta property="og:image:type" content="image/png" />
-    <meta property="og:image:width" content="1200" />
-    <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="osu!next — Unofficial osu!lazer browser port with all 4 rulesets, 35+ mods, and zero backend" />
-
-    <!-- Twitter / X Card -->
-    <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="osu!next — Unofficial osu!lazer in Your Browser" />
-    <meta
-      name="twitter:description"
-      content="Unofficial, pure client-side browser port of osu!lazer (MIT). All 4 rulesets, 35+ mods, .osz/.osk/.osr import, zero backend. Desktop browsers."
-    />
-    <meta name="twitter:image" content="https://osu-next.anti-entropy.link/og-image.png" />
-    <meta name="twitter:image:alt" content="osu!next — Unofficial osu!lazer browser port preview" />
-
-    <!-- Structured Data (JSON-LD) -->
-    <script type="application/ld+json">
-      {
-        "@context": "https://schema.org",
-        "@type": ["VideoGame", "WebApplication"],
-        "name": "osu!next",
-        "alternateName": "suwebo",
-        "description": "An unofficial, pure client-side browser port of osu!lazer supporting all 4 rulesets (osu!standard, osu!taiko, osu!catch, osu!mania), 35+ mods, and local .osz/.osk/.osr import with zero backend.",
-        "url": "https://osu-next.anti-entropy.link/",
-        "image": "https://osu-next.anti-entropy.link/og-image.png",
-        "applicationCategory": "GameApplication",
-        "genre": "Rhythm game",
-        "playMode": "SinglePlayer",
-        "operatingSystem": "Any (Desktop Web Browser)",
-        "browserRequirements": "Requires WebGL and Web Audio API",
-        "isAccessibleForFree": true,
-        "license": "https://github.com/LingXuanYin/osu-next/blob/master/LICENSE",
-        "codeRepository": "https://github.com/LingXuanYin/osu-next",
-        "offers": {
-          "@type": "Offer",
-          "price": "0",
-          "priceCurrency": "USD"
+    <script>
+      (function () {
+        var target = 'https://osu-next.anti-entropy.link/' + location.search + location.hash;
+        if ('serviceWorker' in navigator) {
+          navigator.serviceWorker.getRegistrations().then(function (regs) {
+            regs.forEach(function (r) { r.unregister(); });
+          }).catch(function () {});
         }
-      }
+        location.replace(target);
+      })();
     </script>
-    <style>
-      /* 265：启动等待期的加载圈（官方 `osu.Game/Screens/Loader.cs:75-84`：`LoadingSpinner(withBox: true, inverted: true)`，右下角、`Margin = 40`，
-       * 等待超过 200 ms 才出现，`Scheduler.AddDelayed(spinner.Show, 200)`）。外观照 `LoadingSpinner.cs`（值写在 .cs 里，可抄）：边长 60（`:53`），
-       * 白底 α0.7（inverted，`:68-73`），圆角 = 边长 / 4（`:164`），黑色的圈缩 0.6（`:86-94`），圈 3150 ms 一圈顺时针（`:41`、`:151`）；
-       * 整块每拍转 90°，InOutQuart，没有音轨时拍长 1000 ms（`:198-236`，同 `src/shell/LoadingSpinner.svelte`）。圈的字形与共享加载指示同一份自绘弧线。
-       * 出现：缩放 0.6 → 1 500 ms OutQuint，透明度 50 ms 到 0.01、再 500 ms OutQuint 到 1（`:174-190`）。消失由 `src/boot/bootSpinner.ts` 起。
-       * 长度是屏幕单位：脚本还没跑、`--s1` 还没写，这里按同一个公式 min(宽 / 1024, 高 / 768)（`design/screenUnits.ts`）直接算。
-       * 全部是 `opacity` / `scale` / `rotate` 的 CSS 动画，由合成器驱动：247 起片头之前主线程要同步链完游玩程序，脚本动画在这段里不走。
-       * 盒内的三角纹（`:74-83`）不画，同共享加载指示（43p 裁定 R9）。 */
-      #ow-boot-spinner {
-        --ow-bs-u: min(calc(100vw / 1024), calc(100vh / 768));
-        position: fixed;
-        right: calc(var(--ow-bs-u) * 40);
-        bottom: calc(var(--ow-bs-u) * 40);
-        z-index: 101;
-        width: calc(var(--ow-bs-u) * 60);
-        height: calc(var(--ow-bs-u) * 60);
-        pointer-events: none;
-        opacity: 0;
-        animation: ow-bs-fade 550ms linear 200ms both;
-      }
-      #ow-boot-spinner .ow-bs-box {
-        display: grid;
-        place-items: center;
-        width: 100%;
-        height: 100%;
-        border-radius: 25%;
-        background: rgb(255 255 255 / 0.7);
-        scale: 0.6;
-        animation:
-          ow-bs-pop 500ms cubic-bezier(0.23, 1, 0.32, 1) 200ms both,
-          ow-bs-step 4000ms linear 200ms infinite;
-      }
-      #ow-boot-spinner svg {
-        width: 60%;
-        height: 60%;
-        fill: none;
-        stroke: #000;
-        stroke-width: 3;
-        stroke-linecap: round;
-        animation: ow-bs-spin 3150ms linear infinite;
-      }
-      @keyframes ow-bs-fade {
-        0% {
-          opacity: 0;
-        }
-        9.0909% {
-          opacity: 0.01;
-          animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
-        }
-        100% {
-          opacity: 1;
-        }
-      }
-      @keyframes ow-bs-pop {
-        from {
-          scale: 0.6;
-        }
-        to {
-          scale: 1;
-        }
-      }
-      @keyframes ow-bs-step {
-        0% {
-          rotate: 0deg;
-          animation-timing-function: cubic-bezier(0.76, 0, 0.24, 1);
-        }
-        25% {
-          rotate: 90deg;
-          animation-timing-function: cubic-bezier(0.76, 0, 0.24, 1);
-        }
-        50% {
-          rotate: 180deg;
-          animation-timing-function: cubic-bezier(0.76, 0, 0.24, 1);
-        }
-        75% {
-          rotate: 270deg;
-          animation-timing-function: cubic-bezier(0.76, 0, 0.24, 1);
-        }
-        100% {
-          rotate: 360deg;
-        }
-      }
-      @keyframes ow-bs-spin {
-        to {
-          rotate: 360deg;
-        }
-      }
-    </style>
-    <script type="module" crossorigin src="/osu-next/assets/index-B0i7ULT3.js"></script>
-    <link rel="modulepreload" crossorigin href="/osu-next/assets/rolldown-runtime-QTnfLwEv.js">
-    <link rel="modulepreload" crossorigin href="/osu-next/assets/Geometry-Dt2I8YjY.js">
-    <link rel="modulepreload" crossorigin href="/osu-next/assets/Filter-BGHSOUjo.js">
-    <link rel="modulepreload" crossorigin href="/osu-next/assets/canvasUtils-CCSwkUzF.js">
-    <link rel="modulepreload" crossorigin href="/osu-next/assets/defaultFilter.vert-B6EeOcrY.js">
-    <link rel="modulepreload" crossorigin href="/osu-next/assets/ViewableBuffer-DrR49Tpc.js">
-    <link rel="modulepreload" crossorigin href="/osu-next/assets/RenderTargetSystem-B3FaxV2g.js">
-    <link rel="modulepreload" crossorigin href="/osu-next/assets/getTextureBatchBindGroup-DZTdSgbn.js">
-    <link rel="modulepreload" crossorigin href="/osu-next/assets/CanvasRenderer-Crysjzbo.js">
-    <link rel="modulepreload" crossorigin href="/osu-next/assets/CanvasPool-DhpdTC9o.js">
-    <link rel="modulepreload" crossorigin href="/osu-next/assets/GpuStencilModesToPixi-BbGW_SaP.js">
-    <link rel="modulepreload" crossorigin href="/osu-next/assets/BufferResource-DpGcnYV5.js">
-    <link rel="modulepreload" crossorigin href="/osu-next/assets/GlUniformGroupSystem-C0X3AeBU.js">
-    <link rel="modulepreload" crossorigin href="/osu-next/assets/GpuUboSystem-DVuDJu-U.js">
-    <link rel="stylesheet" crossorigin href="/osu-next/assets/index-C1FefqpT.css">
   </head>
   <body>
-    <!-- 140（126 交回）：片头 lazer logo 的环用 stroke-dasharray 画，浏览器 GPU 进程第一次画它要现编着色器（远端冷启动约 95 ms）。
-         这里在应用脚本加载之前就画一个同结构的环（同样的虚线与描边，240 px，描边色 = 页面底色，看不见），让那次编译落在加载阶段，
-         片头开场不再卡一帧。`main.ts` 在应用挂上、画过两帧之后摘掉它。 -->
-    <svg id="ow-shader-warmup" viewBox="0 0 960 960" aria-hidden="true" style="position: fixed; left: 0; top: 0; z-index: -1; width: 240px; height: 240px; pointer-events: none">
-      <g transform="rotate(-90 480 480)" fill="none" style="stroke: var(--surface-1, transparent)">
-        <circle cx="480" cy="480" r="239" pathLength="1" stroke-dasharray="1 1" stroke-dashoffset="0.5" stroke-width="22" />
-        <circle cx="480" cy="480" r="239" pathLength="1" stroke-dasharray="1 1" stroke-dashoffset="0.5" stroke-width="16" />
-      </g>
-    </svg>
-    <!-- 265：启动等待期的加载圈（样式与官方出处见 head 里的 `#ow-boot-spinner`）。应用挂上时由 `src/boot/bootSpinner.ts` 收掉。 -->
-    <div id="ow-boot-spinner" role="status" aria-label="Loading">
-      <div class="ow-bs-box"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9" /></svg></div>
-    </div>
-    <div id="app"></div>
+    <p>Redirecting to <a href="https://osu-next.anti-entropy.link/">osu-next.anti-entropy.link</a>…</p>
   </body>
 </html>
